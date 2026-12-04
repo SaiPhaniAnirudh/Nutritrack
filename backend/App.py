@@ -128,15 +128,18 @@ def jwt_required(optional=False, refresh=False):
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
-            if not supabase:
-                return jsonify({"error": "Supabase not configured"}), 500
-            
             auth_header = request.headers.get("Authorization")
             if not auth_header or not auth_header.startswith("Bearer "):
                 if optional:
                     g.user_id = None
                     return f(*args, **kwargs)
                 return jsonify({"error": "Missing or invalid Authorization header"}), 401
+
+            if not supabase:
+                if optional:
+                    g.user_id = None
+                    return f(*args, **kwargs)
+                return jsonify({"error": "Supabase not configured"}), 500
             
             token = auth_header.split(" ")[1]
             try:

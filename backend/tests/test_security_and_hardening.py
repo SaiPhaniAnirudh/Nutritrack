@@ -197,3 +197,20 @@ def test_metrics_and_benchmark_endpoints_report_87_nutrients(client):
     assert db_stats['active_micronutrient_fields'] == 87
     assert bench['metrics']['active_micronutrient_taxonomy_fields'] == 87
     assert isinstance(db_stats['in_memory_reference_foods'], int) and db_stats['in_memory_reference_foods'] > 0
+
+
+def test_routes_work_when_supabase_unconfigured(client, monkeypatch):
+    monkeypatch.setattr(backend_app, "supabase", None)
+    assert client.get('/api/auth/me').status_code == 401
+    assert client.get('/api/auth/me', headers={'Authorization': 'Bearer tok'}).status_code == 500
+    assert client.get('/api/coaching/glp1').status_code == 200
+    voice = client.post('/api/ai/parse-voice', json={'transcript': '2 apples'})
+    assert voice.status_code == 200
+    assert len(voice.get_json()['items']) >= 1
+    chat = client.post('/api/ai/chat', json={'message': 'Quick protein tip'})
+    assert chat.status_code == 200
+    corr = client.post('/api/ai/corrections', json={
+        'original_food': 'Brown Rice', 'corrected_food': 'White Rice',
+        'original_cal': 150, 'corrected_cal': 210,
+    })
+    assert corr.status_code == 201
