@@ -1,13 +1,13 @@
 """
 NutriTrack — Groq Vision Engine
-Fast-path AI food photo analysis via Groq API (Llama 3.2 Vision)
+Fast-path AI food photo analysis via Groq API (Llama 4 Vision)
 
 Speed: ~0.3-0.8 seconds (fastest inference available)
 Free tier: 30 RPM, 14,400 requests/day
 Cost: $0 on free tier
 
 This module handles:
-1. Sending food photos to Groq's Llama 3.2 Vision model
+1. Sending food photos to Groq's Llama 4 Vision models
 2. Parsing structured JSON responses
 3. Confidence scoring for smart routing decisions
 """
@@ -20,8 +20,8 @@ import requests
 
 # Groq API configuration
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_VISION_MODEL = "llama-3.2-90b-vision-preview"  # Best vision model on Groq
-GROQ_VISION_MODEL_FALLBACK = "llama-3.2-11b-vision-preview"  # Smaller, faster fallback
+GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
+GROQ_VISION_MODEL_FALLBACK = "meta-llama/llama-4-maverick-17b-128e-instruct"
 
 # Structured prompt for food identification — forces consistent JSON output
 GROQ_FOOD_PROMPT = """You are a food nutrition analysis AI with 3D volumetric depth estimation. Analyze this food image carefully.
@@ -37,8 +37,8 @@ Return ONLY valid JSON in this exact format (no markdown, no explanation):
 {"items": [{"food_name": "<specific name>", "serving_size": "<e.g. 1 cup, 200g>", "estimated_grams": <number>, "volume_cm3": <number>, "density_g_cm3": <number>, "confidence": <0-100>, "calories": <number>, "protein_g": <number>, "carbs_g": <number>, "fat_g": <number>, "fiber_g": <number>, "sugar_g": <number>, "sodium_mg": <number>, "cholesterol_mg": <number>}]}"""
 
 
-# Groq decommissioned llama-3.2-90b-vision-preview and 11b-vision-preview models
-_GROQ_VISION_DECOMMISSIONED = True
+# Automatically flips True at runtime if Groq deprecates the configured model
+_GROQ_VISION_DECOMMISSIONED = False
 
 
 def analyze_food_photo(image_base64, api_key=None):

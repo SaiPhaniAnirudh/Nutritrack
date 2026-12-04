@@ -83,7 +83,11 @@
               fiber: f.fiber || 0,
               sugar: f.sugar || 0,
               sodium: f.sodium || 0,
-              chol: f.chol || 0
+              chol: f.chol || 0,
+              vit_d: f.vit_d || 0,
+              iron: f.iron || 0,
+              folate: f.folate || 0,
+              extended_nutrients: f.extended_nutrients || f.ext || {}
             });
           }
         });
@@ -132,8 +136,8 @@
     });
   }
 
-  // Save log locally with offline status
-  async function saveOfflineFoodLog(log) {
+  // Save log locally with explicit sync status (defaults to pending until cloud confirms)
+  async function saveOfflineFoodLog(log, synced = false) {
     const db = await openDB();
     if (!db) return false;
 
@@ -143,8 +147,8 @@
         const store = tx.objectStore('food_logs');
         const entry = {
           ...log,
-          synced: navigator.onLine ? true : false,
-          offlineTimestamp: Date.now()
+          synced: Boolean(synced),
+          offlineTimestamp: log.offlineTimestamp || Date.now()
         };
         store.put(entry);
         tx.oncomplete = () => resolve(true);
@@ -155,40 +159,96 @@
     });
   }
 
-  // Sync pending logs to cloud when internet returns
-  async function syncPendingOfflineLogs() {
-    if (!navigator.onLine) return 0;
+  // Mark a locally queued log as synced (optionally updating its cloud id)
+  async function markFoodLogSynced(localId, remoteId) {
     const db = await openDB();
-    if (!db) return 0;
+    if (!db || !localId) return false;
 
     return new Promise((resolve) => {
       try {
         const tx = db.transaction('food_logs', 'readwrite');
         const store = tx.objectStore('food_logs');
-        const req = store.openCursor();
-        let syncCount = 0;
-
-        req.onsuccess = async (e) => {
-          const cursor = e.target.result;
-          if (cursor) {
-            const item = cursor.value;
-            if (item && item.synced === false) {
-              // Mark synced and notify
-              item.synced = true;
-              cursor.update(item);
-              syncCount++;
+        const getReq = store.get(localId);
+        getReq.onsuccess = () => {
+          const item = getReq.result;
+          if (item) {
+            item.synced = true;
+            if (remoteId && remoteId !== localId) {
+              item.cloudId = remoteId;
             }
-            cursor.continue();
-          } else {
-            if (syncCount > 0 && typeof window.showToast === 'function') {
-              window.showToast(`🔄 Synced ${syncCount} offline food log${syncCount > 1 ? 's' : ''} to cloud!`, 'success');
-            }
-            resolve(syncCount);
+            store.put(item);
           }
         };
-        req.onerror = () => resolve(0);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
       } catch (e) {
-        resolve(0);
+        resolve(false);
+      }
+    });
+  }
+
+  async function _getPendingOfflineLogs() {
+    const db = await openDB();
+    if (!db) return [];
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction('food_logs', 'readonly');
+        const store = tx.objectStore('food_logs');
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const rows = req.result || [];
+          resolve(rows.filter((item) => item && item.synced === false));
+        };
+        req.onerror = () => resolve([]);
+      } catch (e) {
+        resolve([]);
+      }
+    });
+  }
+
+  // Sync pending logs to cloud when internet returns (never flips synced without real confirmation)
+  async function syncPendingOfflineLogs() {
+    if (!navigator.onLine) return 0;
+    const pending = await _getPendingOfflineLogs();
+    if (!pending.length) return 0;
+
+    if (typeof window._syncOfflineLogToCloud !== 'function') {
+      return 0;
+    }
+
+    let syncCount = 0;
+    for (const item of pending) {
+      try {
+        const result = await window._syncOfflineLogToCloud(item);
+        if (result && result.synced) {
+          await markFoodLogSynced(item.id, result.id);
+          syncCount++;
+        }
+      } catch (err) {
+        console.warn('[IndexedDB] Offline log sync failed for item:', item.id, err);
+      }
+    }
+
+    if (syncCount > 0 && typeof window.showToast === 'function') {
+      window.showToast(`🔄 Synced ${syncCount} offline food log${syncCount > 1 ? 's' : ''} to cloud!`, 'success');
+    }
+    return syncCount;
+  }
+
+  async function clearOfflineUserLogs() {
+    const db = await openDB();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(['food_logs', 'water_logs', 'weight_logs'], 'readwrite');
+        tx.objectStore('food_logs').clear();
+        tx.objectStore('water_logs').clear();
+        tx.objectStore('weight_logs').clear();
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (e) {
+        resolve(false);
       }
     });
   }
@@ -213,6 +273,14 @@
       }
       updateOfflineUIIndicator(navigator.onLine);
     }, 1200);
+
+    if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data && event.data.type === 'SYNC_OFFLINE_LOGS') {
+          syncPendingOfflineLogs();
+        }
+      });
+    }
   }
 
   function updateOfflineUIIndicator(isOnline) {
@@ -233,8 +301,10 @@
     searchOfflineFoods,
     saveOfflineFoodLog,
     saveFoodLog: saveOfflineFoodLog,
+    markFoodLogSynced,
     syncPendingOfflineLogs,
     syncOfflineLogs: syncPendingOfflineLogs,
+    clearOfflineUserLogs,
     updateOfflineUIIndicator
   };
 

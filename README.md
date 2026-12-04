@@ -1,6 +1,6 @@
 # 🥗 NutriTrack — AI Food Intelligence
 
-> **AI-powered nutrition tracking PWA.** Snap a photo of your meal and let a locally-run vision-language model identify it, log macros and 67+ micronutrients, and keep you on track — no manual food search required.
+> **AI-powered nutrition tracking PWA.** Snap a photo of your meal and let a locally-run vision-language model identify it, log macros and 87 micronutrients, and keep you on track — no manual food search required.
 
 [![Live App](https://img.shields.io/badge/Live-nutritrack--rho--rust.vercel.app-3ecf8e)](https://nutritrack-rho-rust.vercel.app/)
 [![AI](https://img.shields.io/badge/AI-llava--phi3-brightgreen)](https://ollama.com)
@@ -20,7 +20,7 @@
 ## ✨ What it does
 
 - 📸 **AI Meal Scanner** — photograph a plate; a vision-language model (Ollama `llava-phi3`, SigLIP zero-shot food-only guard, Moondream2 fallback) identifies multiple food items in one shot and estimates calories, protein, carbs, fat, fiber, sugar, sodium, and cholesterol.
-- 🧬 **67+ nutrient tracking** — vitamins, minerals, amino acids, omega-3/6 fat profile, and phytochemicals, referenced against USDA FoodData Central, IFCT 2024, and NIN Hyderabad composition tables. *(See [nutrient-count-discrepancy.txt](nutrient-count-discrepancy.txt) for audit notes on how this number was verified.)*
+- 🧬 **87-nutrient tracking** — vitamins, minerals, amino acids, omega-3/6 fat profile, and phytochemicals, referenced against USDA FoodData Central, IFCT 2024, and NIN Hyderabad composition tables. *(See [nutrient-count-discrepancy.txt](nutrient-count-discrepancy.txt) for audit notes on how this number was verified.)*
 
 - 📦 **Barcode scanning** — live camera UPC lookup for packaged foods, backed by Open Food Facts.
 - 🎙️ **Voice logging** — natural-language meal entry ("2 scrambled eggs, avocado toast and black coffee") parsed into structured food logs.
@@ -122,7 +122,7 @@ nutritrack/
 - **🔬 7-Day Micronutrient Gap Auditor:** Clinical biomarker deficiency analyzer tracking 7-day intake against RDA standards with targeted whole food prescriptions.
 - **💾 Full Offline IndexedDB Sync Engine:** Sub-millisecond offline food catalog querying and seamless background synchronization upon reconnection.
 - **🔄 AI Smart Swap Engine:** Side-by-side food comparison with dynamic metabolic deltas (Calories Saved, Protein Boost, Fiber Gain, Sugar Avoided) and 1-tap logging.
-- **📄 Clinical Nutrition Dossier:** Physician-grade progress report generator with 30-day TDEE energy balance, compliance table, 67+ micronutrients matrix, and vector-clean `@media print` PDF generation.
+- **📄 Clinical Nutrition Dossier:** Physician-grade progress report generator with 30-day TDEE energy balance, compliance table, 87-nutrient adequacy matrix, and vector-clean `@media print` PDF generation.
 - **⏱️ Batch Meal Prep Studio:** 3-station concurrent cooking pipelines with live countdown timers, completion audio chimes, and glass container portion calculators.
 - **🤖 Standalone Android APK:** Direct 1-tap download package (`frontend/downloads/NutriTrack.apk`) for seamless sideloading with zero store dependencies.
 

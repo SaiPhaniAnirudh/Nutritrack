@@ -37,11 +37,11 @@ We have successfully implemented and deployed NutriTrack's **Modern 3D Split-Scr
 - Includes **1-Click "✓ Apply Targets to Profile"** and **GLP-1 Medication Protection Mode** toggle.
 
 ### 8. Apple HealthKit & Garmin Connect Integrations ([apple_health.py](file:///c:/Users/pc/OneDrive/Desktop/nutritrack/backend/integrations/apple_health.py) & [garmin.py](file:///c:/Users/pc/OneDrive/Desktop/nutritrack/backend/integrations/garmin.py))
-- **Apple HealthKit Export/Import:** Generates standardized Apple Health JSON payloads containing calories, macros, and 67+ micronutrients.
+- **Apple HealthKit Export/Import:** Generates standardized Apple Health JSON payloads containing calories, macros, and 87 micronutrients.
 - **Garmin & Oura Sync:** Parses activity sessions and active calories burned, directly incorporating them into energy balance and workout logs.
 
 ### 9. Offline Client-Side Database Extended Nutrients ([Foods.js](file:///c:/Users/pc/OneDrive/Desktop/nutritrack/frontend/Foods.js))
-- Enriched client-side `FOODS` dataset with complete 67+ micronutrient profiles (Vitamins A–K, Minerals, BCAAs, Omega-3s) for zero-latency offline searches.
+- Enriched client-side `FOODS` dataset with complete 87-nutrient profiles (Vitamins A–K, Minerals, BCAAs, Omega-3s) for zero-latency offline searches.
 
 ### 10. 📱 Spacious Modern Dashboard ([frontend/Style.css](frontend/Style.css#L500-L550))
 - Increased card grid spacing (`gap: 1.8rem`) and card inner padding (`padding: 2.8rem 3.2rem`).
@@ -84,7 +84,7 @@ We have successfully implemented and deployed NutriTrack's **Modern 3D Split-Scr
   1. *Patient Demographics, Evaluation Interval & Adherence Grade ($A+/A/B/C$)*.
   2. *30-Day Caloric Trajectory & Calibrated TDEE Energy Balance (Basal + Active Burn vs Average Intake, Projected 30-Day Tissue Forecast)*.
   3. *Macronutrient Target vs Observed Compliance Table with Status Badges*.
-  4. *67+ Micronutrient Adequacy Matrix (Vitamin D3, B12/Iron, Na:K electrolyte ratio, Hydration)*.
+  4. *87-Nutrient Adequacy Matrix (Vitamin D3, Iron, Na:K electrolyte ratio, Hydration)*.
   5. *Clinician Observations & Digitally Verified Signature Sign-off Block*.
 - **High-Fidelity Vector Print Styling (`@media print`):** Flips to crisp clinical white paper (`#FFFFFF`) with dark slate typography (`#0F172A`), hides all navigation, assistant bars, and toolbars, and outputs pristine PDF exports.
 - **1-Click Actions:** "🖨️ Print / Save as PDF", "📋 Copy Text Summary" to clipboard, and mobile web share.
@@ -126,7 +126,7 @@ python tests/test_coaching_and_chatbot.py
 ```
 *(5/5 passed with 0 errors)*
 
-3. **Three-Way Fusion & 67+ Nutrients:**
+3. **Three-Way Fusion & 87 Nutrients:**
 ```bash
 python tests/test_fusion_and_nutrients.py
 ```
@@ -160,8 +160,9 @@ python benchmark/run_benchmark.py
 - **Batch Meal Prep Studio:** Verified 3 live station timers and glass box portion calculations
 - **Standalone Android APK:** Built and packaged at `frontend/downloads/NutriTrack.apk` (510 KB)
 - **Profile Page Layout:** Verified full-width hero, balanced 4-stat cards, and horizontal pill action bar
-- **Service Worker & PWA:** Cache bumped to `nutritrack-v50` with cache-busted asset requests
-- **All features preserved:** AI Scanner, Barcode Camera, Custom Recipe Builder, Restaurant Menu AI, Wearable Auto-Sync, Water Logger, Weight Chart, Achievements, Meal Templates, Voice Logging, CSV/Health Exports — 100% working
+- **Security, Integrity & Polish Hardening:** Verified JWT auth/rate-limiting on log deletion, barcode learning, AI routes, and DB-backed clinical overrides (`ClinicalOverride`, `ClinicalAuditEvent`), `_csv_safe` CSV injection defense, honest `503` `scan_failed` menu/AI error handling, zero fabricated wearable steps/kcal, `_sanitize()` XSS escaping across dynamic UI cards, unified `Plus Jakarta Sans` typography, complete Light Mode modal overrides in `frontend/Theme.css`, lazy-loaded `/sample_meals/*.jpg` assets, and expanded CI behavioral suites
+- **Service Worker & PWA:** Cache bumped to `nutritrack-v54` with cache-busted asset requests, `503` offline `/api/` fallback, real IndexedDB sync queue (`syncPendingOfflineLogs`), and public-only API caching
+- **All features preserved:** AI Scanner, Barcode Camera, Custom Recipe Builder, Restaurant Menu AI, Wearable Auto-Sync, Water Logger, Weight Chart, Achievements (0/20), Meal Templates, Voice Logging (with quantity scaling), CSV/Health Exports — 100% intact in code and unit/behavioral suites (live Chrome screenshot capture pending remote debugging setup)
 
 ---
 

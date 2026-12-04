@@ -3,7 +3,7 @@ NutriTrack — NutriBot Conversational AI Nutritionist & App Navigator
 Powered by Groq (Llama 3.3 70B Versatile) for sub-second advice + Gemini fallback.
 
 Capabilities:
-1. Real-time context awareness of user's live 67+ nutrient intake for today.
+1. Real-time context awareness of user's live 87-nutrient intake for today.
 2. Clinical advice for macronutrient balancing, meal suggestions, and micronutrient deficiencies.
 3. GLP-1 therapy nutrition guidance (muscle mass preservation >=100g protein, hydration reminders).
 4. Comprehensive knowledge of ALL NutriTrack app features, tools, and troubleshooting.
@@ -17,7 +17,7 @@ import requests
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.6-27b", "groq/compound", "openai/gpt-oss-20b"]
 
-GEMINI_MODELS = ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-flash-latest"]
+GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest"]
 
 APP_KNOWLEDGE_BASE = """
 NUTRITRACK APPLICATION KNOWLEDGE & FEATURE GUIDE:
@@ -27,15 +27,15 @@ NUTRITRACK APPLICATION KNOWLEDGE & FEATURE GUIDE:
 - 🥗 Plan My Diet: Complete personalized nutrition planning with customized macro splits for Non-Veg, Veg, Vegan, and Eggetarian diets.
 - ⚡ Adaptive Metabolic Coach & TDEE Engine: Rolling 14-day energy balance analysis (Intake vs. Weight trend) that continuously calculates true metabolic expenditure and provides weekly target check-ins. Click 'Metabolic Coach' in the sidebar to open the check-in modal.
 - 💊 GLP-1 Medication Mode: Specialized protection for users taking Ozempic, Wegovy, Mounjaro, or Zepbound. Enforces a >=100g daily protein safety baseline, 2,500ml hydration tracking, and clinical alerts to prevent lean muscle wasting.
-- 🧬 67+ Clinical Micronutrients: Expandable dashboard panel with 5 tabs: Vitamins (13), Minerals (9), Fat Profile & Omega-3, Amino Acids & BCAAs (19), and Phytochemicals. Calculates real-time % RDA adequacy from logged meals.
+- 🧬 87 Clinical Nutrients: Expandable dashboard panel with 5 micronutrient tabs (Vitamins, Minerals, Fat Profile & Omegas, Amino Acids & DIAAS, Phytosterols & Bioactives) plus core macros. Calculates real-time % RDA adequacy from logged meals.
 - 🍲 Custom Recipe Builder: Allows searching ingredients, scaling custom gram quantities, and saving combos with auto-calculated macros. Accessible via the recipe modal.
 - 📋 Restaurant Menu Scanner: Snaps a picture of physical restaurant menus and extracts dishes with verified nutrition estimates.
 - 💧 Water Logger: Quick logging (250ml, 500ml, custom) with daily hydration progress ring.
 - 🏋️ Workout Tracker: Logs exercise sessions and active calories burned. Supports syncing with Garmin Connect and Oura Ring.
 - 📈 Body Weight Progress Tracker: Interactive weight chart with weekly trend rate calculations.
 - 🏅 Achievements & Streaks: Milestone badges and consecutive logging streak tracking.
-- 📤 Exports: 67-column clinical CSV spreadsheets and Apple HealthKit JSON/XML exports (Profile page).
-- 🌐 100% Offline PWA: Works completely offline with 550+ pre-cached foods and full 67+ nutrient estimates.
+- 📤 Exports: 87-nutrient clinical CSV spreadsheets and Apple HealthKit JSON/XML exports (Profile page).
+- 🌐 100% Offline PWA: Works completely offline with 550+ pre-cached foods and full 87-nutrient estimates.
 """
 
 

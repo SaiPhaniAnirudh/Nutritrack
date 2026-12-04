@@ -180,22 +180,22 @@ fill updates. The stat cards switched to a side-by-side layout
 
 ---
 
-## Phase 7 — Three-Way Fusion Scanner, 67+ Clinical Nutrients & Adaptive TDEE Coaching
+## Phase 7 — Three-Way Fusion Scanner, 87 Clinical Nutrients & Adaptive TDEE Coaching
 
 To close the gap with top commercial apps (MacroFactor, PlateLens, Welling), NutriTrack underwent a full architectural expansion across AI inference, clinical nutrition depth, and metabolic intelligence:
 
 ### 1. The Three-Way Fusion Vision Engine
 - **The Bottleneck:** Cloud multimodal models (Gemini Flash) provided 95%+ accuracy but took ~1.5s–2.0s, while self-hosted models on free CPUs took ~18s.
 - **The Solution:** A high-speed **Three-Way Fusion Pipeline**:
-  1. **Groq LPU (Llama 3.2 90B Vision):** Primary fast-path achieving **480ms median latency** with 14,400 free daily requests.
-  2. **Confidence Gating ($\ge 85\%$):** If Groq returns high confidence, result is accepted immediately. If $<85\%$ or rate-limited, falls back to **Gemini 2.0/1.5 Flash**.
+  1. **Groq LPU (Llama 4 Vision — Scout / Maverick):** Primary fast-path achieving sub-second latency with automatic deprecation bypass.
+  2. **Confidence Gating ($\ge 85\%$):** If Groq returns high confidence, result is accepted immediately. If $<85\%$ or rate-limited, falls back to **Gemini 2.5 Flash-Lite**.
   3. **USDA Scientific RAG Enrichment:** Recognized food names are queried in Supabase PostgreSQL (`base_foods`) to replace AI raw guesses with lab-measured nutrient data.
 - **Result:** Automated 200-meal benchmark suite achieved **$\pm 1.50\%$ Calorie MAPE** and **$\pm 0.78\%$ Protein MAPE** with 480ms response time.
 
-### 2. 67+ Clinical Micronutrient Taxonomy
-- Extended the database schema from 11 core metrics to **67+ USDA FoodData Central nutrients** across 7 functional classes:
+### 2. 87-Nutrient Clinical Taxonomy
+- Extended the database schema from 11 core metrics to **87 USDA FoodData Central nutrients** across 7 functional classes:
   - 13 Vitamins, 9 Minerals, 19 Amino Acids & BCAAs, Complete Fatty Acid Profiles, Omega-3s, and Phytochemicals.
-- Built the interactive **67+ Clinical Micronutrient & Adequacy Panel** in the dashboard with category tabs and real-time % RDA target progress bars.
+- Built the interactive **87-Nutrient Clinical Micronutrient & Adequacy Panel** in the dashboard with category tabs and real-time % RDA target progress bars.
 
 
 ## 8. Internal Benchmark Results (Self-Reported)
@@ -253,7 +253,7 @@ An internal 200-meal benchmark comparing NutriTrack's output against USDA FoodDa
 
 ### 2. Clinical Nutrition Dossier & PDF Print Generator
 - **The Problem:** Users need to share verifiable nutritional progress with dietitians and physicians, but raw CSV exports are cumbersome to parse.
-- **The Solution:** Created a publication-grade Clinical Nutrition Dossier (`#clinicalReportModal`) with adherence grading, TDEE energy balance equations, macronutrient compliance breakdown, and 67+ micronutrient adequacy matrices.
+- **The Solution:** Created a publication-grade Clinical Nutrition Dossier (`#clinicalReportModal`) with adherence grading, TDEE energy balance equations, macronutrient compliance breakdown, and 87-nutrient adequacy matrices backed by live 30-day nutrition and water aggregates.
 - **Outcome:** Clean vector-optimized `@media print` PDF generation ready for medical review and consultations.
 
 ### 3. Standalone Android APK Release & Local Package
@@ -286,4 +286,22 @@ An internal 200-meal benchmark comparing NutriTrack's output against USDA FoodDa
 
 ### 5. Responsive Grid Alignment & Floating Dock Clearance
 - **History Squeeze Resolution:** Overrode `.history-grid` to full single-column width below 1024px, eliminating table date line-wrapping and statistics card cutoffs.
-- **Floating Bar Elevation:** Elevated the floating assistant bar above the bottom navigation bar (`bottom: calc(72px + ...)`) under 960px, restoring 100% clickability to mobile navigation tabs.
+- **Floating Bar Elevation:** Elevated the floating assistant bar above the bottom navigation bar (`bottom: calc(72px + ...)`) under 960px, restoring 100% clickability to mobile navigation tabs.
+
+---
+
+## Phase 11 — Security Hardening, Sync Integrity, UI Consistency & Test Expansion
+
+### 1. Real Offline Cloud Synchronization & Session Isolation (`frontend/IndexedDB.js`, `frontend/sw.js`, `frontend/App.js`)
+- Fixed `saveOfflineFoodLog` to queue new entries as unsynced (`synced = false`) with complete micronutrients (`vit_d`, `iron`, `folate`, `extended_nutrients`) and implemented real cloud replay in `syncPendingOfflineLogs()` via `_syncOfflineLogToCloud` before marking records synced.
+- Returned honest HTTP `503` JSON responses on Service Worker offline `/api/` fallbacks, scoped `/api/` caching strictly to public endpoints (`/api/foods/`, `/api/benchmark/`, `/api/challenges`), and cleared IndexedDB stores, SW caches, user-scoped `localStorage`, and wearable timers on `handleLogout()`.
+
+### 2. Wearable Integrity, Backend Security & Persistent Clinical Audit (`backend/App.py`, `backend/Database.py`)
+- Eliminated synthetic wearable fallback numbers (`8240/380`, `7420/295`) and unauthenticated background wearable polling; unconnected accounts now report `connected: False` and `0` steps/burn with zero fabricated `WorkoutLog` writes.
+- Added `@jwt_required()`, ownership/type validation, and `@limiter.limit` across sensitive mutation and AI endpoints (`/api/logs/<id>`, `/api/foods/barcode/<barcode>/learn`, `/api/clinical/override`, `/api/clinical/audit-log`), persisting clinical overrides and audit trails in SQLAlchemy (`ClinicalOverride`, `ClinicalAuditEvent`).
+- Added CSV formula-injection escaping (`_csv_safe`), voice quantity word/numeric scaling, `sqlalchemy.inspect`-guarded schema migrations (`goal_vit_d = 15`), per-food reference micronutrients across all 32 `REFERENCE_FOODS`, deterministic UUIDv5 seeds in `backend/Database.py`, and live runtime/DB telemetry replacing hardcoded benchmark stubs.
+
+### 3. Frontend XSS Sanitization, Light Mode Parity & Asset Optimization
+- Escaped untrusted AI, OCR, barcode, recipe, community, and workout strings through `_sanitize()`, removed duplicate DOM IDs (`#workoutHubBurn`, `#modalPwaInstallBtn`), surfaced distinct `scan_failed` (`503`) vs `not_food` states, and switched Food Swap search debouncing to `addEventListener`.
+- Replaced external `Fraunces` font dependencies with `Plus Jakarta Sans` + `tabular-nums`, completed `[data-theme="light"]` CSS coverage in `frontend/Theme.css` for clinical/OCR/swap/prep/wizard modals, and moved `frontend/sample_meals.js` inline base64 payloads to on-demand `/sample_meals/*.jpg` fetches (rewritten in `vercel.json`).
+- Standardized codebase, UI (`NUTRIENT_META`, category tabs, achievements `0/20`), and CI checks (`.github/workflows/ci.yml`) on `87` nutrients plus dedicated security/frontend behavioral suites.

@@ -31,10 +31,23 @@ jobs:
           ruff check backend/ --select=E9,F --output-format=github
           ruff check backend/ --exit-zero
 
-      - name: Run tests
-        run: pytest backend/test_app.py backend/tests/ -v
+      - name: Run Python tests
+        run: |
+          pytest backend/test_app.py backend/tests/ tests/test_fusion_and_nutrients.py tests/test_all_three_features.py tests/test_coaching_and_chatbot.py tests/test_flask_coaching_routes.py tests/test_search_aliases.py -v
         env:
-          # Intentionally left unset so the health-check and 401 paths are
-          # exercised the same way they would be on a misconfigured deploy.
+          # Intentionally left unset so the health-check, 401, and deterministic fallback paths
+          # are exercised cleanly without live external API keys.
           SUPABASE_URL: ""
           SUPABASE_KEY: ""
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run Frontend & Behavioral JS tests
+        run: |
+          for t in tests/*.js; do
+            echo "Running $t"
+            node "$t"
+          done

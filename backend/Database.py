@@ -17,6 +17,7 @@ Usage:
 import json
 import os
 import sys
+import uuid
 from datetime import datetime, timedelta, timezone
 
 # Load .env before importing App so DATABASE_URL is set
@@ -51,6 +52,7 @@ def cmd_seed():
 
         # Create demo user
         user = User(
+            id          = str(uuid.uuid5(uuid.NAMESPACE_DNS, 'demo@nutritrack.app')),
             name        = 'Demo User',
             email       = 'demo@nutritrack.app',
             dob         = '1999-01-01',

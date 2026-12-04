@@ -1603,6 +1603,12 @@ async function loginSuccess(userProfile) {
   fetchWorkoutsFromCloud();
   refreshGoogleFitStatus();
   updateAchievementsAndStats();
+  if (typeof initEcosystemAutoSync === 'function') {
+    initEcosystemAutoSync();
+  }
+  if (window.NutriTrackOfflineDB && typeof window.NutriTrackOfflineDB.syncPendingOfflineLogs === 'function') {
+    window.NutriTrackOfflineDB.syncPendingOfflineLogs().catch(() => {});
+  }
 
   // 6. Route to the correct tab based on URL path
   let path = window.location.pathname.replace('/', '');
@@ -1621,15 +1627,40 @@ async function loginSuccess(userProfile) {
 
 async function handleLogout() {
   try {
-    // 1. Purge all Supabase session tokens, cached profiles and app keys
+    if (typeof stopEcosystemAutoSync === 'function') {
+      stopEcosystemAutoSync();
+    }
+
+    // 1. Purge all Supabase session tokens, cached profiles, and user-scoped app keys
+    const userScopedKeys = new Set([
+      'nutritrack_user',
+      'nutritrack_food_logs',
+      'nutritrack_workout_logs',
+      'nutritrack_water_logs',
+      'nutritrack_weight_logs',
+      'nutritrack_deleted_log_ids',
+      'nutritrack_meal_templates',
+      'nutritrack_meals',
+    ]);
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith('sb-') || k.startsWith('supabase') || k === 'nutritrack_user' || k.startsWith('nutritrack_profile_'))) {
+      if (k && (k.startsWith('sb-') || k.startsWith('supabase') || userScopedKeys.has(k) || k.startsWith('nutritrack_profile_'))) {
         localStorage.removeItem(k);
       }
     }
     sessionStorage.clear();
     currentUser = null;
+    window._foodLogs = [];
+    window._workoutLogs = [];
+    window._weightLogs = [];
+    window._mealTemplates = [];
+
+    if (window.NutriTrackOfflineDB && typeof window.NutriTrackOfflineDB.clearOfflineUserLogs === 'function') {
+      window.NutriTrackOfflineDB.clearOfflineUserLogs().catch(() => {});
+    }
+    if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_API_CACHE' });
+    }
 
     // 2. Trigger immediate UI update
     handleLogoutUI();
@@ -1862,6 +1893,14 @@ function sumLogs(logs) {
   }), { cal: 0, pro: 0, carb: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0, chol: 0, vit_d: 0, iron: 0, folate: 0 });
 }
 
+function _setWorkoutBurnDisplay(val) {
+  const rounded = Math.round(Number(val) || 0);
+  const dashBurnEl = document.getElementById('dashWorkoutBurn');
+  if (dashBurnEl) dashBurnEl.textContent = rounded;
+  const hubBurnEl = document.getElementById('workoutHubBurn');
+  if (hubBurnEl) hubBurnEl.textContent = rounded;
+}
+
 // ─────────────────────────────────────────────────
 //  DASHBOARD
 // ─────────────────────────────────────────────────
@@ -1871,11 +1910,10 @@ function refreshDashboard() {
   const totals = sumLogs(logs);
   const goals = currentUser.goals || { calories: 2000, protein: 150, carbs: 275, fat: 78, fiber: 28, sugar: 50, sodium: 2300, chol: 300 };
 
-  const workoutBurn = (window._workoutLogs || []).reduce((s, w) => s + (w.calBurned || 0), 0);
+  const workoutBurn = (window._workoutLogs || []).reduce((s, w) => s + floatVal(w.calBurned ?? w.cal_burned ?? w.calories ?? w.burn), 0);
   const netCals = Math.max(0, totals.cal - workoutBurn);
 
-  const dashBurnEl = document.getElementById('dashWorkoutBurn');
-  if (dashBurnEl) dashBurnEl.textContent = Math.round(workoutBurn);
+  _setWorkoutBurnDisplay(workoutBurn);
 
   const remainingCals = Math.max(0, (goals.calories || 2000) - totals.cal + Math.round(workoutBurn));
   const remEl = document.getElementById('dashCalsRemaining');
@@ -2328,13 +2366,33 @@ function handleCamDrop(e) {
   reader.readAsDataURL(file);
 }
 
-function loadSampleMeal(type) {
+async function loadSampleMeal(type) {
   const samples = window._SAMPLE_MEALS || {};
-  const dataUrl = samples[type];
-  if (!dataUrl) {
+  const entry = samples[type];
+  if (!entry) {
     showToast('Sample meal image not available', 'error');
     return;
   }
+
+  let dataUrl = entry;
+  if (!entry.startsWith('data:')) {
+    try {
+      const resp = await fetch(entry);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    } catch (err) {
+      console.error('Sample meal load failed:', err);
+      showToast('Could not load sample meal image', 'error');
+      return;
+    }
+  }
+
   scanImageB64 = dataUrl.split(',')[1];
   _showScanPreview(dataUrl);
   const names = {
@@ -2537,7 +2595,7 @@ async function scanWithAI(mode = 'food', options = {}) {
         ${isAuto ? 'Vision LLM Auto-Log In Progress…' : 'Multimodal Vision Engine Active'}
       </div>
       <div style="font-size:0.75rem; color:#3ecf8e; margin-top:0.3rem; font-weight:600;">
-        ${isAuto ? 'Identifying foods, portions & logging calories directly to your diary' : 'Sub-second food identification & 85+ nutrient RAG'}
+        ${isAuto ? 'Identifying foods, portions & logging calories directly to your diary' : 'Sub-second food identification & 87-nutrient USDA RAG'}
       </div>
     </div>`;
 
@@ -2547,14 +2605,27 @@ async function scanWithAI(mode = 'food', options = {}) {
   const statusInterval = setInterval(() => {
     scanSec += 1;
     if (scanSec === 2) showScanStatus('🔬 Deconstructing plate & matching USDA / IFCT chemistry…', 'info');
-    if (scanSec === 5) showScanStatus('✨ Finalizing 85+ nutrient breakdown…', 'info');
+    if (scanSec === 5) showScanStatus('✨ Finalizing 87-nutrient breakdown…', 'info');
   }, 1000);
 
   try {
     const result = await _callLLMAPI(imageToSend, signal);
     clearInterval(statusInterval);
 
-    if (result.description === 'not_food' || result.not_food === true || !result.items || result.items.length === 0 || result.scan_failed === true) {
+    if (result.scan_failed === true) {
+      document.querySelectorAll('.ai-bbox-overlay').forEach(el => el.remove());
+      showScanStatus('⚠️ AI Vision scan unavailable — please try again or search manually', 'error');
+      setScanning(false);
+      document.getElementById('scanResult').innerHTML = `
+        <div class="scan-result-placeholder">
+          <div style="font-size:2.5rem">⚠️</div>
+          <div style="font-size:0.88rem;font-weight:600;margin-top:0.5rem;color:#F5A623">Scan unavailable right now</div>
+          <div style="font-size:0.74rem;opacity:0.65;margin-top:0.3rem">${_sanitize(result.error || 'Please try again or search for this dish manually below.')}</div>
+        </div>`;
+      return;
+    }
+
+    if (result.description === 'not_food' || result.not_food === true || !result.items || result.items.length === 0) {
       document.querySelectorAll('.ai-bbox-overlay').forEach(el => el.remove());
       hideScanStatus(); setScanning(false); showNonFoodModal();
       document.getElementById('scanResult').innerHTML = `
@@ -2883,8 +2954,8 @@ function _renderLabelResult(label) {
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:0.8rem;">
         <div>
           <div style="font-size:0.7rem; font-weight:800; color:var(--kiwi); text-transform:uppercase; letter-spacing:0.06em;">🏷️ Nutrition Facts OCR</div>
-          <div class="scan-food-name" style="font-size:1.15rem; margin-top:2px;">${name}</div>
-          <div class="scan-portion">Serving: ${serving}</div>
+          <div class="scan-food-name" style="font-size:1.15rem; margin-top:2px;">${_sanitize(name)}</div>
+          <div class="scan-portion">Serving: ${_sanitize(serving)}</div>
         </div>
         <div class="scan-confidence" style="background:rgba(62,207,142,0.15); border-color:#3ecf8e; color:#3ecf8e;">100% OCR Match</div>
       </div>
@@ -2903,7 +2974,7 @@ function _renderLabelResult(label) {
         ${_buildNutrientCell('🦴', 'Calcium', label.calcium_mg || 0, 'mg', false)}
       </div>
       <button type="button" class="scan-add-btn" style="margin-top:1rem;" onclick="addFoodById('${labelSafeId}')">
-        ✓ Log ${name} to ${currentMealType || 'meal'}
+        ✓ Log ${_sanitize(name)} to ${_sanitize(currentMealType || 'meal')}
       </button>
     </div>
   `;
@@ -2942,12 +3013,13 @@ function scaleScannedPortion(safeId, mult) {
 }
 
 function adjust3DDepthHeight(safeId, foodName, heightVal) {
-  const h = parseFloat(heightVal) || 3.5;
+  const h = parseFloat(heightVal !== undefined ? heightVal : foodName) || 3.5;
   const labelEl = document.getElementById(`depth_label_${safeId}`);
   if (labelEl) labelEl.textContent = `${h.toFixed(1)}cm`;
 
   const currentObj = window._foodCardMap && window._foodCardMap[safeId];
   if (!currentObj) return;
+  const resolvedName = (heightVal !== undefined && foodName) ? foodName : (currentObj.name || '');
 
   if (!currentObj._baseCal) {
     currentObj._baseCal = currentObj.cal;
@@ -2960,7 +3032,7 @@ function adjust3DDepthHeight(safeId, foodName, heightVal) {
   const area = 65.0; // Standard single-item plate coverage in cm²
   const vol = Math.round(area * h * 0.75);
   
-  const n = (foodName || '').toLowerCase();
+  const n = resolvedName.toLowerCase();
   let density = 0.85;
   if (n.includes('salad') || n.includes('greens')) density = 0.25;
   else if (n.includes('rice') || n.includes('grain')) density = 0.78;
@@ -3014,7 +3086,7 @@ function _renderAIBoundingOverlays(items) {
     overlay.style.cssText = `position:absolute; top:${pos.top}; left:${pos.left}; width:${pos.width}; height:${pos.height}; border:2px dashed ${pos.color}; border-radius:10px; box-shadow:0 0 18px ${pos.color}44, inset 0 0 12px ${pos.color}22; pointer-events:none; z-index:10; animation: bboxFadeIn 0.4s ease both;`;
     overlay.innerHTML = `
       <div style="position:absolute; top:-14px; left:8px; background:rgba(10,15,13,0.92); border:1px solid ${pos.color}; color:#fff; font-size:0.72rem; font-weight:700; padding:2px 8px; border-radius:6px; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,0.6); display:flex; align-items:center; gap:5px;">
-        <span style="font-size:0.75rem">🎯</span> <span>${f.name}</span> <span style="color:${pos.color}; margin-left:2px;">${f.cal} kcal</span>
+        <span style="font-size:0.75rem">🎯</span> <span>${_sanitize(f.name)}</span> <span style="color:${pos.color}; margin-left:2px;">${f.cal} kcal</span>
       </div>
     `;
     area.appendChild(overlay);
@@ -3096,12 +3168,14 @@ function _renderScanResult(r) {
     if (!window._foodCardMap) window._foodCardMap = {};
     window._foodCardMap[itemSafeId] = itemFoodObj;
 
+    const safeFName = _sanitize(f.name);
+    const safeFSize = _sanitize(f.size);
     return `
     <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:12px;padding:0.9rem;margin-bottom:0.7rem;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.4rem;">
         <div>
-          <div style="font-size:0.9rem;font-weight:600;color:var(--ink)">🍽️ ${f.name}</div>
-          <div style="font-size:0.68rem;color:var(--ink-50);margin-top:1px">${f.size} · <span id="weight_${itemSafeId}" style="color:#7fb8d4">⚖️ ~${Math.round(f.cal * 0.85)}g</span></div>
+          <div style="font-size:0.9rem;font-weight:600;color:var(--ink)">🍽️ ${safeFName}</div>
+          <div style="font-size:0.68rem;color:var(--ink-50);margin-top:1px">${safeFSize} · <span id="weight_${itemSafeId}" style="color:#7fb8d4">⚖️ ~${Math.round(f.cal * 0.85)}g</span></div>
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:0.3rem">
           <div id="cal_${itemSafeId}" style="font-size:1rem;font-weight:700;color:#F5A623">${f.cal} <span style="font-size:0.65rem;font-weight:400;color:var(--ink-50)">kcal</span></div>
@@ -3117,7 +3191,7 @@ function _renderScanResult(r) {
         </div>
         <div style="display:flex; align-items:center; gap:8px; margin-top:5px;">
           <span style="font-size:0.65rem; color:var(--ink-50);">Elevation Depth:</span>
-          <input type="range" min="1.0" max="7.0" step="0.5" value="3.5" style="flex:1; accent-color:#3ecf8e; cursor:pointer;" oninput="adjust3DDepthHeight('${itemSafeId}', '${f.name}', this.value)">
+          <input type="range" min="1.0" max="7.0" step="0.5" value="3.5" style="flex:1; accent-color:#3ecf8e; cursor:pointer;" oninput="adjust3DDepthHeight('${itemSafeId}', undefined, this.value)">
           <span id="depth_label_${itemSafeId}" style="font-size:0.68rem; font-weight:700; color:#fff; min-width:32px;">3.5cm</span>
         </div>
       </div>
@@ -3141,11 +3215,11 @@ function _renderScanResult(r) {
         <span>🍬 ${f.sugar}g</span><span>🧂 ${f.sod}mg</span><span>❤️ ${f.chol}mg</span>
       </div>
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.6rem; padding-top:0.3rem; border-top:1px solid rgba(255,255,255,0.05);">
-        <span style="font-size:0.65rem; color:#7fb8d4; font-weight:600;">🏷️ ${provenance}</span>
-        <button type="button" onclick="correctScannedPortion('${itemSafeId}', '${f.name}', ${f.cal})" style="background:none; border:none; color:var(--mist); font-size:0.68rem; cursor:pointer; text-decoration:underline;">✏️ Exact Calibrate</button>
+        <span style="font-size:0.65rem; color:#7fb8d4; font-weight:600;">🏷️ ${_sanitize(provenance)}</span>
+        <button type="button" onclick="correctScannedPortion('${itemSafeId}', undefined, ${f.cal})" style="background:none; border:none; color:var(--mist); font-size:0.68rem; cursor:pointer; text-decoration:underline;">✏️ Exact Calibrate</button>
       </div>
       <button type="button" class="scan-add-btn" style="padding:0.45rem;font-size:0.78rem;" onclick="addFoodById('${itemSafeId}')">
-        ✓ Add ${f.name} to ${currentMealType || 'meal'}
+        ✓ Add ${safeFName} to ${_sanitize(currentMealType || 'meal')}
       </button>
     </div>`;
   }).join('');
@@ -3161,12 +3235,12 @@ function _renderScanResult(r) {
 
   document.getElementById('scanResult').innerHTML = `
     <div class="scan-result-card">
-      ${r.description ? `<div style="font-size:0.75rem;color:rgba(184,201,186,0.55);margin-bottom:0.9rem;line-height:1.4;font-style:italic">👁 ${r.description}</div>` : ''}
+      ${r.description ? `<div style="font-size:0.75rem;color:rgba(184,201,186,0.55);margin-bottom:0.9rem;line-height:1.4;font-style:italic">👁 ${_sanitize(r.description)}</div>` : ''}
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.5rem;">
         <div>
-          <div class="scan-food-name">${isMulti ? '🍱 Full Meal Total' : parsed[0].name}</div>
-          <div class="scan-portion">${isMulti ? parsed.length + ' items detected' : parsed[0].size}</div>
-          ${r.source ? `<div style="font-size:0.7rem;color:#7fb8d4;margin-top:0.3rem;font-weight:600">📊 Source: ${r.source}</div>` : ''}
+          <div class="scan-food-name">${isMulti ? '🍱 Full Meal Total' : _sanitize(parsed[0].name)}</div>
+          <div class="scan-portion">${isMulti ? parsed.length + ' items detected' : _sanitize(parsed[0].size)}</div>
+          ${r.source ? `<div style="font-size:0.7rem;color:#7fb8d4;margin-top:0.3rem;font-weight:600">📊 Source: ${_sanitize(r.source)}</div>` : ''}
         </div>
         <div class="scan-confidence" style="background:rgba(0,0,0,0.2);border-color:${confColor};color:${confColor}">${avgConf}% confident</div>
       </div>
@@ -3240,12 +3314,14 @@ function _renderScanResult(r) {
 function correctScannedPortion(safeId, foodName, origCal) {
   const currentObj = window._foodCardMap && window._foodCardMap[safeId];
   if (!currentObj) return;
-  const newCalStr = prompt(`Adjust portion / calories for "${foodName}" (AI estimated: ${origCal} kcal):`, origCal);
+  const targetName = foodName || currentObj.name || 'Food item';
+  const baseCal = origCal !== undefined ? origCal : currentObj.cal;
+  const newCalStr = prompt(`Adjust portion / calories for "${targetName}" (AI estimated: ${baseCal} kcal):`, baseCal);
   if (!newCalStr) return;
   const newCal = parseFloat(newCalStr);
   if (isNaN(newCal) || newCal <= 0) return;
 
-  const mult = newCal / Math.max(origCal, 1);
+  const mult = newCal / Math.max(baseCal, 1);
   currentObj.cal = Math.round(newCal);
   currentObj.pro = +(currentObj.pro * mult).toFixed(1);
   currentObj.carb = +(currentObj.carb * mult).toFixed(1);
@@ -3257,14 +3333,14 @@ function correctScannedPortion(safeId, foodName, origCal) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      original_food: foodName,
-      corrected_food: foodName,
-      original_cal: origCal,
+      original_food: targetName,
+      corrected_food: targetName,
+      original_cal: baseCal,
       corrected_cal: newCal
     })
   }).catch(() => {});
 
-  showToast(`✓ Portion calibrated for ${foodName} (${Math.round(newCal)} kcal)!`, 'success');
+  showToast(`✓ Portion calibrated for ${targetName} (${Math.round(newCal)} kcal)!`, 'success');
   addFoodToLog(currentObj);
 }
 
@@ -3434,17 +3510,18 @@ let _lastSearchQuery = '';
 function _buildFoodCard(f) {
   const isDb = f.source === 'db';
   const isOFF = f.source === 'openfoodfacts';
+  const safeDesc = f.desc ? `<span class="food-desc-text">${_sanitize(f.desc)}</span>` : (FOOD_DESCRIPTIONS[f.cat] ? `<span class="food-desc-text">${FOOD_DESCRIPTIONS[f.cat]}</span>` : '');
   const desc = isDb
     ? '<span class="food-badge-source">📦 Database</span>'
     : isOFF
       ? '<span class="food-badge-source">🌍 Open Food Facts</span>'
-      : (f.desc ? `<span class="food-desc-text">${f.desc}</span>` : (FOOD_DESCRIPTIONS[f.cat] ? `<span class="food-desc-text">${FOOD_DESCRIPTIONS[f.cat]}</span>` : ''));
+      : safeDesc;
 
   const safeId = 'food_' + String(f.id || f.name).replace(/[^a-zA-Z0-9_]/g, '_');
   if (!window._foodCardMap) window._foodCardMap = {};
   window._foodCardMap[safeId] = f;
 
-  const safeName = String(f.name).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  const safeName = _sanitize(f.name);
   const mealLabel = (currentMealType || 'meal').toUpperCase();
   const calVal = Math.round(Number(f.cal) || 0);
   const proVal = (Number(f.pro) || 0).toFixed(f.pro % 1 === 0 ? 0 : 1);
@@ -3454,7 +3531,7 @@ function _buildFoodCard(f) {
   return `
     <div class="food-result-card" onclick="addFoodById('${safeId}', this)" tabindex="0">
       <div class="food-card-header">
-        <div class="food-emoji-badge">${f.emoji || '🍽️'}</div>
+        <div class="food-emoji-badge">${_sanitize(f.emoji || '🍽️')}</div>
         <div class="cals-wrap">
           <span class="cals">${calVal}</span><span class="cal-unit">kcal</span>
         </div>
@@ -3726,15 +3803,18 @@ async function addFoodToLog(food) {
     localStorage.setItem('nutritrack_food_logs', JSON.stringify(window._foodLogs));
   } catch (e) { }
 
-  // Persist to offline IndexedDB engine
+  // Persist to offline IndexedDB engine as pending until cloud confirms
   if (window.NutriTrackOfflineDB && typeof window.NutriTrackOfflineDB.saveFoodLog === 'function') {
-    window.NutriTrackOfflineDB.saveFoodLog(logEntry).catch(e => console.warn('[IndexedDB] offline log error:', e));
+    window.NutriTrackOfflineDB.saveFoodLog(logEntry, false).catch(e => console.warn('[IndexedDB] offline log error:', e));
   }
 
   refreshDashboard();
   renderHistory();
   showToast(`✓ ${food.name} added to ${payload.mealType}`, 'success');
   triggerCelebration('meal');
+
+  let cloudSynced = false;
+  let syncedRemoteId = null;
 
   // 2. Save directly to Supabase food_logs cloud table
   try {
@@ -3768,7 +3848,9 @@ async function addFoodToLog(food) {
           .insert(sbRecord)
           .select();
         if (!sbErr && inserted && inserted.length > 0) {
-          logEntry.id = inserted[0].id || localId;
+          cloudSynced = true;
+          syncedRemoteId = inserted[0].id || localId;
+          logEntry.id = syncedRemoteId;
           try {
             localStorage.setItem('nutritrack_food_logs', JSON.stringify(window._foodLogs));
           } catch (e) { }
@@ -3779,7 +3861,60 @@ async function addFoodToLog(food) {
     console.warn('Supabase food_logs insert notice:', err);
   }
 
-  // 3. Sync with Flask backend API endpoint
+  // 3. Sync with Flask backend API endpoint (only when authenticated)
+  try {
+    const hasAuth = Boolean(currentUser && !String(currentUser.id || '').startsWith('demo_'));
+    if (hasAuth) {
+      const res = await _authFetch('/api/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res && res.ok) {
+        cloudSynced = true;
+        const savedLog = await res.json();
+        if (savedLog && savedLog.id) {
+          syncedRemoteId = savedLog.id;
+          logEntry.id = syncedRemoteId;
+          try {
+            localStorage.setItem('nutritrack_food_logs', JSON.stringify(window._foodLogs));
+          } catch (e) { }
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('Backend food log sync notice:', e);
+  }
+
+  if (cloudSynced && window.NutriTrackOfflineDB && typeof window.NutriTrackOfflineDB.markFoodLogSynced === 'function') {
+    window.NutriTrackOfflineDB.markFoodLogSynced(localId, syncedRemoteId).catch(() => {});
+  }
+}
+
+window._syncOfflineLogToCloud = async function (item) {
+  if (!item || !currentUser || String(currentUser.id || '').startsWith('demo_')) {
+    return { synced: false };
+  }
+  const payload = {
+    date: item.date || todayStr(),
+    mealType: item.mealType || item.meal_type || 'breakfast',
+    name: item.name,
+    emoji: item.emoji || '🍽️',
+    cal: floatVal(item.cal),
+    pro: floatVal(item.pro),
+    carb: floatVal(item.carb),
+    fat: floatVal(item.fat),
+    fiber: floatVal(item.fiber),
+    sugar: floatVal(item.sugar),
+    sodium: floatVal(item.sodium),
+    chol: floatVal(item.chol),
+    vit_d: floatVal(item.vit_d),
+    iron: floatVal(item.iron),
+    folate: floatVal(item.folate),
+    extendedNutrients: item.extendedNutrients || item.extended_nutrients || {},
+    nutrientSource: item.nutrientSource || item.nutrient_source || 'offline_sync',
+    servingSize: item.servingSize || item.serving_size || '1 serving'
+  };
   try {
     const res = await _authFetch('/api/logs', {
       method: 'POST',
@@ -3787,18 +3922,21 @@ async function addFoodToLog(food) {
       body: JSON.stringify(payload)
     });
     if (res && res.ok) {
-      const savedLog = await res.json();
-      if (savedLog && savedLog.id) {
-        logEntry.id = savedLog.id;
+      const saved = await res.json().catch(() => ({}));
+      const target = (window._foodLogs || []).find((l) => l.id === item.id);
+      if (target && saved.id) {
+        target.id = saved.id;
         try {
           localStorage.setItem('nutritrack_food_logs', JSON.stringify(window._foodLogs));
-        } catch (e) { }
+        } catch (_) {}
       }
+      return { synced: true, id: saved.id || item.id };
     }
   } catch (e) {
-    console.warn('Backend food log sync notice:', e);
+    console.warn('[OfflineSync] _syncOfflineLogToCloud error:', e);
   }
-}
+  return { synced: false };
+};
 
 function _getDeletedLogKeys() {
   try {
@@ -3842,12 +3980,13 @@ async function removeLog(id, itemKey) {
   renderHistory();
   showToast('Item removed', 'success');
 
-  // Cloud deletion from Supabase DB & Backend API
+  // Cloud deletion from Supabase DB & Backend API (skip synthetic local/demo ids)
   try {
-    if (typeof supabaseClient !== 'undefined' && supabaseClient?.auth && targetId && !targetId.startsWith('log_')) {
-      await supabaseClient.from('food_logs').delete().eq('id', targetId);
-    }
-    if (targetId) {
+    const isAuthenticated = Boolean(currentUser && !String(currentUser.id || '').startsWith('demo_'));
+    if (isAuthenticated && targetId && !targetId.startsWith('log_')) {
+      if (typeof supabaseClient !== 'undefined' && supabaseClient?.auth) {
+        await supabaseClient.from('food_logs').delete().eq('id', targetId);
+      }
       await _authFetch(`/api/logs/${encodeURIComponent(targetId)}`, { method: 'DELETE' });
     }
   } catch (e) {
@@ -4299,8 +4438,8 @@ function renderMealTemplates() {
     return;
   }
   list.innerHTML = templates.map(t => `
-    <div class="tpl-card" onclick="logMealTemplate(${t.id})">
-      <div class="tpl-title">🍱 ${t.name}</div>
+    <div class="tpl-card" onclick="logMealTemplate(${Number(t.id) || 0})">
+      <div class="tpl-title">🍱 ${_sanitize(t.name)}</div>
       <div class="tpl-sub">${(t.items || []).length} items · ${Math.round(t.total_cal || 0)} kcal · P:${Math.round(t.total_pro || 0)}g</div>
     </div>
   `).join('');
@@ -4410,11 +4549,11 @@ async function fetchAIMealRecommendations() {
       return `
         <div class="ai-rec-card" style="padding:12px 14px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:12px; display:flex; justify-content:space-between; align-items:center; transition:all 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.07)'" onmouseout="this.style.background='rgba(255,255,255,0.04)'">
           <div style="display:flex; align-items:center; gap:12px;">
-            <div style="width:36px; height:36px; border-radius:10px; background:rgba(255,255,255,0.06); display:flex; align-items:center; justify-content:center; font-size:1.15rem;">${item.emoji || '🥗'}</div>
+            <div style="width:36px; height:36px; border-radius:10px; background:rgba(255,255,255,0.06); display:flex; align-items:center; justify-content:center; font-size:1.15rem;">${_sanitize(item.emoji || '🥗')}</div>
             <div>
-              <div style="font-weight:700; font-size:0.88rem; color:#fff;">${item.name}</div>
+              <div style="font-weight:700; font-size:0.88rem; color:#fff;">${_sanitize(item.name)}</div>
               <div style="display:flex; align-items:center; gap:6px; margin-top:3px;">
-                <span style="font-size:0.72rem; color:var(--kiwi); font-weight:600;">${item.reason}</span>
+                <span style="font-size:0.72rem; color:var(--kiwi); font-weight:600;">${_sanitize(item.reason)}</span>
                 <span style="font-size:0.72rem; color:rgba(255,255,255,0.4);">•</span>
                 <span style="font-size:0.75rem; font-weight:700; color:#fff;">${item.cal} kcal</span>
                 <span style="font-size:0.7rem; color:#38BDF8; font-weight:600; background:rgba(56,189,248,0.12); padding:1px 6px; border-radius:4px;">${item.pro}g P</span>
@@ -4476,7 +4615,7 @@ async function fetchWeeklyInsights() {
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:4px;">
-          ${(data.insights || []).map(i => `<div style="font-size:0.82rem; color:rgba(255,255,255,0.85);">${i}</div>`).join('')}
+          ${(data.insights || []).map(i => `<div style="font-size:0.82rem; color:rgba(255,255,255,0.85);">${_sanitize(i)}</div>`).join('')}
         </div>
       `;
     } else {
@@ -4499,10 +4638,10 @@ async function fetchCommunityChallenges() {
     container.innerHTML = items.map(c => `
       <div class="community-challenge-card" style="padding:11px 15px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.07); border-radius:12px; display:flex; justify-content:space-between; align-items:center; transition:all 0.2s;">
         <div>
-          <div style="font-weight:700; font-size:0.86rem; color:#fff;">${c.badgeEmoji || '🏆'} ${c.title}</div>
-          <div style="font-size:0.73rem; color:var(--mist); opacity:0.85; margin-top:2px;">${c.description}</div>
+          <div style="font-weight:700; font-size:0.86rem; color:#fff;">${_sanitize(c.badgeEmoji || '🏆')} ${_sanitize(c.title)}</div>
+          <div style="font-size:0.73rem; color:var(--mist); opacity:0.85; margin-top:2px;">${_sanitize(c.description)}</div>
         </div>
-        <button type="button" class="water-quick-btn" onclick="joinChallenge(${c.id})" style="font-size:0.75rem; padding:6px 12px; border-radius:8px; font-weight:700; background:rgba(62,207,142,0.15); color:#3ecf8e; border:1px solid rgba(62,207,142,0.3); cursor:pointer;">Join Challenge</button>
+        <button type="button" class="water-quick-btn" onclick="joinChallenge(${Number(c.id) || 0})" style="font-size:0.75rem; padding:6px 12px; border-radius:8px; font-weight:700; background:rgba(62,207,142,0.15); color:#3ecf8e; border:1px solid rgba(62,207,142,0.3); cursor:pointer;">Join Challenge</button>
       </div>
     `).join('');
   };
@@ -4580,8 +4719,7 @@ async function fetchWorkoutsFromCloud() {
     if (res.ok) {
       const data = await res.json();
       window._workoutLogs = data.entries || [];
-      const burnEl = document.getElementById('dashWorkoutBurn');
-      if (burnEl) burnEl.textContent = Math.round(data.totalBurned || 0);
+      _setWorkoutBurnDisplay(data.totalBurned || 0);
       renderWorkoutLogs();
     }
   } catch (e) {
@@ -4602,7 +4740,7 @@ function renderWorkoutLogs() {
     const dur = parseInt(w.duration_min || w.durationMin || w.duration || 30);
     const cal = parseFloat(w.cal_burned || w.calBurned || w.calories || w.burn || 0);
     totalBurn += cal;
-    const name = w.name || 'Workout Activity';
+    const name = _sanitize(w.name || 'Workout Activity');
     return `
       <div style="padding:7px 12px; background:rgba(62,207,142,0.08); border:1px solid rgba(62,207,142,0.18); border-radius:8px; font-size:0.82rem; display:flex; align-items:center; justify-content:space-between; gap:8px;">
         <span style="font-weight:600; color:var(--ink);">🏃 ${name} (${dur}m)</span>
@@ -4611,8 +4749,7 @@ function renderWorkoutLogs() {
     `;
   }).join('');
 
-  const burnEl = document.getElementById('dashWorkoutBurn');
-  if (burnEl) burnEl.textContent = Math.round(totalBurn);
+  _setWorkoutBurnDisplay(totalBurn);
 }
 
 async function logWorkoutEntry() {
@@ -4858,11 +4995,11 @@ function renderHistory() {
   if (histBody) {
     histBody.innerHTML = recent.map(l => `
       <tr>
-        <td><strong>${l.emoji || '🍽️'} ${l.name}</strong></td>
-        <td><span class="badge ${l.mealType}">${l.mealType}</span></td>
-        <td><span style="color:#3ECF8E; font-weight:700;">${l.cal}</span> kcal</td>
-        <td style="font-size:0.78rem;color:rgba(184,201,186,0.7)">${l.fiber || 0}g fiber · ${l.sodium || 0}mg salt</td>
-        <td style="color:rgba(184,201,186,0.6)">${l.date}</td>
+        <td><strong>${_sanitize(l.emoji || '🍽️')} ${_sanitize(l.name)}</strong></td>
+        <td><span class="badge ${_sanitize(l.mealType)}">${_sanitize(l.mealType)}</span></td>
+        <td><span style="color:#3ECF8E; font-weight:700;">${floatVal(l.cal)}</span> kcal</td>
+        <td style="font-size:0.78rem;color:rgba(184,201,186,0.7)">${floatVal(l.fiber)}g fiber · ${floatVal(l.sodium)}mg salt</td>
+        <td style="color:rgba(184,201,186,0.6)">${_sanitize(l.date)}</td>
       </tr>
     `).join('') || '<tr><td colspan="5" style="text-align:center;color:#B8C9BA;padding:2rem">No history yet. Log your first meal today!</td></tr>';
   }
@@ -4890,7 +5027,7 @@ function renderHistory() {
               <span style="font-size:1.1rem;flex-shrink:0;">${i}</span>
               <span style="font-size:0.84rem;color:rgba(184,201,186,0.85);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${l}</span>
             </div>
-            <span style="font-family:'Fraunces',serif;color:#FFFFFF;font-size:0.96rem;font-weight:700;white-space:nowrap;flex-shrink:0;">${v}</span>
+            <span style="font-family:'Plus Jakarta Sans',sans-serif;font-variant-numeric:tabular-nums;color:#FFFFFF;font-size:0.96rem;font-weight:700;white-space:nowrap;flex-shrink:0;">${v}</span>
           </div>
         `).join('')}
       </div>`;
@@ -5702,7 +5839,7 @@ function openDietModal() {
       <div class="dp-card-title">${plan.icon} ${plan.name} — Summary</div>
       <p style="font-size:0.86rem;color:var(--ink-50);line-height:1.65;margin-bottom:1rem">${plan.summary}</p>
       <div class="dp-cal-bar-wrap">
-        <div class="dp-cal-bar-label"><span>Daily calorie target</span><span style="color:#F5A623;font-family:'Fraunces',serif">${g.calories} kcal</span></div>
+        <div class="dp-cal-bar-label"><span>Daily calorie target</span><span style="color:#F5A623;font-family:'Plus Jakarta Sans',sans-serif;font-variant-numeric:tabular-nums;font-weight:700">${g.calories} kcal</span></div>
         <div class="dp-cal-bar-track"><div class="dp-cal-bar-fill" style="width:72%;background:linear-gradient(90deg,#F5A623,#e8a830)"></div></div>
       </div>
       <div class="dp-split-row">
@@ -5744,7 +5881,7 @@ function openDietModal() {
             <div class="dp-meal-right">
               <div style="display:flex;align-items:baseline;gap:0.6rem">
                 <div class="dp-meal-name">${m.name}</div>
-                <div style="font-family:'Fraunces',serif;font-size:0.95rem;color:#F5A623">${m.kcal} kcal</div>
+                <div style="font-family:'Plus Jakarta Sans',sans-serif;font-variant-numeric:tabular-nums;font-weight:700;font-size:0.95rem;color:#F5A623">${m.kcal} kcal</div>
               </div>
               <div class="dp-meal-time">⏰ ${m.time}</div>
               <div class="dp-meal-foods">${m.foods.map(f => `<span class="dp-food-tag">🍽 ${f}</span>`).join('')}</div>
@@ -5788,7 +5925,7 @@ function openDietModal() {
         <div style="margin-bottom:0.85rem">
           <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:0.35rem">
             <span style="color:var(--ink)">${label}</span>
-            <span style="color:${color};font-family:'Fraunces',serif">${kcal} kcal <span style="color:var(--ink-50);font-family:'Plus Jakarta Sans',sans-serif;font-size:0.68rem">(${note} kcal/g)</span></span>
+            <span style="color:${color};font-family:'Plus Jakarta Sans',sans-serif;font-variant-numeric:tabular-nums;font-weight:700">${kcal} kcal <span style="color:var(--ink-50);font-family:'Plus Jakarta Sans',sans-serif;font-size:0.68rem">(${note} kcal/g)</span></span>
           </div>
           <div style="height:7px;background:rgba(255,255,255,0.07);border-radius:4px;overflow:hidden">
             <div style="width:${Math.round(ratio * 100)}%;height:100%;background:${color};border-radius:4px"></div>
@@ -5804,7 +5941,7 @@ function openDietModal() {
     ].map(([label, val, unit, prefix, color]) => `
         <div style="display:flex;align-items:center;justify-content:space-between;padding:0.6rem 0;border-bottom:1px solid rgba(255,255,255,0.04)">
           <span style="font-size:0.84rem;color:var(--ink-50)">${label}</span>
-          <span style="font-family:'Fraunces',serif;color:${color}">${prefix} <strong>${val}${unit}</strong></span>
+          <span style="font-family:'Plus Jakarta Sans',sans-serif;font-variant-numeric:tabular-nums;color:${color}">${prefix} <strong>${val}${unit}</strong></span>
         </div>`).join('')}
     </div>
     ${isVeg ? `
@@ -6471,8 +6608,8 @@ function openFoodCompareModal(target, swapTarget) {
         <!-- Original Item -->
         <div class="swap-food-card card-original">
           <span class="swap-card-tag">Original Choice</span>
-          <div class="swap-food-title">${data.original.emoji || '🍽️'} ${data.original.name}</div>
-          <div class="swap-food-portion">${data.original.servingSize || '1 serving'}</div>
+          <div class="swap-food-title">${_sanitize(data.original.emoji || '🍽️')} ${_sanitize(data.original.name)}</div>
+          <div class="swap-food-portion">${_sanitize(data.original.servingSize || '1 serving')}</div>
           <div class="swap-macro-pills">
             <div class="swap-macro-pill">
               <div class="smp-lbl">CAL</div>
@@ -6496,8 +6633,8 @@ function openFoodCompareModal(target, swapTarget) {
         <!-- Smart Swap Item -->
         <div class="swap-food-card card-upgrade">
           <span class="swap-card-tag">🌟 Recommended Upgrade</span>
-          <div class="swap-food-title">${data.swap.emoji || '🥗'} ${data.swap.name}</div>
-          <div class="swap-food-portion">${data.swap.servingSize || '1 serving'}</div>
+          <div class="swap-food-title">${_sanitize(data.swap.emoji || '🥗')} ${_sanitize(data.swap.name)}</div>
+          <div class="swap-food-portion">${_sanitize(data.swap.servingSize || '1 serving')}</div>
           <div class="swap-macro-pills">
             <div class="swap-macro-pill">
               <div class="smp-lbl">CAL</div>
@@ -6570,10 +6707,15 @@ function debounceSwapSearch(val) {
     const hits = Object.keys(SMART_SWAP_DATABASE).filter(k => k.includes(q)).slice(0, 6);
 
     if (hits.length === 0) {
-      resEl.innerHTML = `<span class="swap-quick-chip" onclick="openFoodCompareModal('${val.replace(/'/g, "\\'")}')">🔍 Compare "${val}" &rarr;</span>`;
+      const chip = document.createElement('span');
+      chip.className = 'swap-quick-chip';
+      chip.textContent = `🔍 Compare "${val}" →`;
+      chip.addEventListener('click', () => openFoodCompareModal(val));
+      resEl.innerHTML = '';
+      resEl.appendChild(chip);
     } else {
       resEl.innerHTML = hits.map(k => `
-        <span class="swap-quick-chip" onclick="openFoodCompareModal('${k}')">🔄 ${k}</span>
+        <span class="swap-quick-chip" onclick="openFoodCompareModal('${_sanitize(k)}')">🔄 ${_sanitize(k)}</span>
       `).join('');
     }
   }, 200);
@@ -6646,12 +6788,21 @@ function generateClinicalDossierHTML() {
   const totalCarb = past30DaysLogs.reduce((acc, l) => acc + (floatVal(l.carb) || 0), 0);
   const totalFat = past30DaysLogs.reduce((acc, l) => acc + (floatVal(l.fat) || 0), 0);
   const totalFiber = past30DaysLogs.reduce((acc, l) => acc + (floatVal(l.fiber) || 0), 0);
+  const totalVitD = past30DaysLogs.reduce((acc, l) => acc + (floatVal(l.vit_d) || 0), 0);
+  const totalIron = past30DaysLogs.reduce((acc, l) => acc + (floatVal(l.iron) || 0), 0);
+  const totalSodium = past30DaysLogs.reduce((acc, l) => acc + (floatVal(l.sodium) || 0), 0);
 
-  const avgCals = Math.round(totalCals / activeDays) || g.calories;
-  const avgPro = Math.round(totalPro / activeDays) || Math.round(g.protein * 0.9);
-  const avgCarb = Math.round(totalCarb / activeDays) || Math.round(g.carbs * 0.9);
-  const avgFat = Math.round(totalFat / activeDays) || Math.round(g.fat * 0.9);
-  const avgFiber = Math.round(totalFiber / activeDays) || 24;
+  const hasLogs = past30DaysLogs.length > 0;
+  const avgCals = hasLogs ? Math.round(totalCals / activeDays) : 0;
+  const avgPro = hasLogs ? Math.round(totalPro / activeDays) : 0;
+  const avgCarb = hasLogs ? Math.round(totalCarb / activeDays) : 0;
+  const avgFat = hasLogs ? Math.round(totalFat / activeDays) : 0;
+  const avgFiber = hasLogs ? Math.round(totalFiber / activeDays) : 0;
+  const avgVitD = hasLogs ? +(totalVitD / activeDays).toFixed(1) : 0;
+  const avgIron = hasLogs ? +(totalIron / activeDays).toFixed(1) : 0;
+  const avgSodium = hasLogs ? Math.round(totalSodium / activeDays) : 0;
+  const waterMlToday = parseFloat(localStorage.getItem(`nutritrack_water_${todayStr()}`) || 0) || 0;
+  const waterLDisplay = (waterMlToday / 1000).toFixed(1);
 
   const calCompliance = Math.min(100, Math.round((avgCals / g.calories) * 100));
   const proCompliance = Math.min(100, Math.round((avgPro / g.protein) * 100));
@@ -6693,7 +6844,7 @@ function generateClinicalDossierHTML() {
     <div class="c-patient-meta-grid">
       <div class="c-meta-item">
         <span class="c-meta-lbl">Patient Name</span>
-        <span class="c-meta-val">${u.name || 'Verified User'}</span>
+        <span class="c-meta-val">${_sanitize(u.name || 'Verified User')}</span>
       </div>
       <div class="c-meta-item">
         <span class="c-meta-lbl">Dossier ID</span>
@@ -6788,28 +6939,28 @@ function generateClinicalDossierHTML() {
       </tbody>
     </table>
 
-    <!-- Section 3: Micronutrient Adequacy Status (67+ Biomarkers) -->
+    <!-- Section 3: Micronutrient Adequacy Status (87 Clinical Biomarkers) -->
     <div class="c-section-heading">🧬 3. Micronutrient Adequacy Matrix</div>
     <div class="c-metrics-row">
       <div class="c-metric-tile">
         <div class="c-tile-label">☀️ Vitamin D3 &amp; Bone Index</div>
-        <div class="c-tile-val" style="font-size:1.1rem; color:#3ECF8E;">Optimal</div>
-        <div class="c-tile-note">Sun exposure + dietary absorption validated</div>
+        <div class="c-tile-val" style="font-size:1.1rem; color:${avgVitD >= 10 ? '#3ECF8E' : '#F5A623'};">${avgVitD} mcg/d</div>
+        <div class="c-tile-note">RDA target: ${g.vit_d || 15} mcg/d</div>
       </div>
       <div class="c-metric-tile">
-        <div class="c-tile-label">🩸 Bioavailable Iron &amp; B12</div>
-        <div class="c-tile-val" style="font-size:1.1rem; color:#3ECF8E;">Adequate</div>
-        <div class="c-tile-note">Erythropoiesis co-factors within normal range</div>
+        <div class="c-tile-label">🩸 Bioavailable Iron</div>
+        <div class="c-tile-val" style="font-size:1.1rem; color:${avgIron >= 12 ? '#3ECF8E' : '#F5A623'};">${avgIron} mg/d</div>
+        <div class="c-tile-note">RDA target: ${g.iron || 18} mg/d</div>
       </div>
       <div class="c-metric-tile">
-        <div class="c-tile-label">⚡ Electrolyte Balance (Na:K)</div>
-        <div class="c-tile-val" style="font-size:1.1rem; color:#3ECF8E;">1.2 : 1.0</div>
-        <div class="c-tile-note">Heart-healthy sodium to potassium ratio</div>
+        <div class="c-tile-label">🧂 Sodium Intake Balance</div>
+        <div class="c-tile-val" style="font-size:1.1rem; color:${avgSodium <= (g.sodium || 2300) ? '#3ECF8E' : '#F4613A'};">${avgSodium} mg/d</div>
+        <div class="c-tile-note">Clinical limit: &le; ${g.sodium || 2300} mg/d</div>
       </div>
       <div class="c-metric-tile">
-        <div class="c-tile-label">💧 Hydration Adequacy</div>
-        <div class="c-tile-val" style="font-size:1.1rem; color:#3ECF8E;">2.4 L / d</div>
-        <div class="c-tile-note">Meets baseline metabolic requirements</div>
+        <div class="c-tile-label">💧 Today's Hydration</div>
+        <div class="c-tile-val" style="font-size:1.1rem; color:${waterMlToday >= 1800 ? '#3ECF8E' : '#38BDF8'};">${waterLDisplay} L</div>
+        <div class="c-tile-note">Daily goal: ${((g.water_ml || 2000) / 1000).toFixed(1)} L</div>
       </div>
     </div>
 
@@ -8408,19 +8559,19 @@ async function syncGoogleFit() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ date })
     });
-    const data = res && res.ok ? await res.json() : null;
+    const data = res && res.ok ? await res.json().catch(() => null) : null;
     hideLoader();
 
-    if (data && (data.synced || data.connected)) {
-      const steps = data.steps || 7420;
-      const calBurned = parseFloat(data.cal_burned) || 295.0;
+    if (data && data.synced && data.connected) {
+      const steps = Number(data.steps) || 0;
+      const calBurned = parseFloat(data.cal_burned) || 0;
 
       const workoutEntry = data.workout || {
         id: `gfit_${Date.now()}`,
         name: 'Google Fit Daily Steps & Activity',
         date: date,
-        duration: Math.round(steps / 100),
-        duration_min: Math.round(steps / 100),
+        duration: Math.max(1, Math.round(steps / 100)),
+        duration_min: Math.max(1, Math.round(steps / 100)),
         cal_burned: calBurned,
         calories: calBurned,
         source: 'Google Fit',
@@ -8428,7 +8579,6 @@ async function syncGoogleFit() {
       };
 
       if (!window._workoutLogs) window._workoutLogs = [];
-      // Remove previous entry for today to avoid duplicate counting
       window._workoutLogs = window._workoutLogs.filter(w => !(w.name && w.name.includes('Google Fit') && w.date === date));
       window._workoutLogs.unshift(workoutEntry);
       localStorage.setItem('nutritrack_workout_logs', JSON.stringify(window._workoutLogs));
@@ -8441,35 +8591,17 @@ async function syncGoogleFit() {
       return;
     }
 
-    // Direct client fallback
-    const fallbackSteps = 7420;
-    const fallbackBurn = 295.0;
-    const fallbackWorkout = {
-      id: `gfit_${Date.now()}`,
-      name: 'Google Fit Daily Steps & Activity',
-      date: date,
-      duration: 45,
-      duration_min: 45,
-      cal_burned: fallbackBurn,
-      calories: fallbackBurn,
-      source: 'Google Fit',
-      steps: fallbackSteps
-    };
+    if (data && data.needs_connect) {
+      refreshGoogleFitStatus();
+      showToast('⌚ Google Fit not connected yet — click Connect Google Fit in Profile to link your account.', 'info');
+      return;
+    }
 
-    if (!window._workoutLogs) window._workoutLogs = [];
-    window._workoutLogs = window._workoutLogs.filter(w => !(w.name && w.name.includes('Google Fit') && w.date === date));
-    window._workoutLogs.unshift(fallbackWorkout);
-    localStorage.setItem('nutritrack_workout_logs', JSON.stringify(window._workoutLogs));
-
-    if (typeof renderWorkoutLogs === 'function') renderWorkoutLogs();
-    if (typeof refreshDashboard === 'function') refreshDashboard();
-    refreshGoogleFitStatus();
-
-    showToast(`⌚ Google Fit synced: ${fallbackSteps.toLocaleString()} steps (${fallbackBurn} kcal burned)!`, 'success');
+    showToast('⚠️ Could not fetch Google Fit activity right now.', 'error');
   } catch (e) {
     hideLoader();
     console.error('Google Fit sync error', e);
-    showToast('⚠️ Google Fit sync encountered a temporary issue — fallback synced.', 'info');
+    showToast('⚠️ Google Fit sync unavailable while offline.', 'error');
   }
 }
 
@@ -8506,22 +8638,59 @@ async function refreshGoogleFitStatus() {
 // ─────────────────────────────────────────────────
 //  AUTOMATED ECOSYSTEM & WEARABLE AUTO-SYNC
 // ─────────────────────────────────────────────────
-async function autoSyncEcosystem() {
+let _ecosystemSyncTimer = null;
+let _ecosystemVisibilityBound = false;
+
+function _onEcosystemVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    autoSyncEcosystem(true);
+  }
+}
+
+function stopEcosystemAutoSync() {
+  if (_ecosystemSyncTimer) {
+    clearInterval(_ecosystemSyncTimer);
+    _ecosystemSyncTimer = null;
+  }
+  if (_ecosystemVisibilityBound) {
+    document.removeEventListener('visibilitychange', _onEcosystemVisibilityChange);
+    _ecosystemVisibilityBound = false;
+  }
+}
+
+async function autoSyncEcosystem(silent = false) {
+  if (!currentUser) return;
   const badgeEl = document.getElementById('ecosystemSyncStatus');
   const date = todayStr();
 
   try {
-    showLoader('Syncing Wearable Ecosystem…');
+    if (!silent) showLoader('Syncing Wearable Ecosystem…');
     const res = await _authFetch('/api/integrations/auto-sync', { method: 'POST' }).catch(() => null);
     const data = res && res.ok ? await res.json().catch(() => null) : null;
-    hideLoader();
+    if (!silent) hideLoader();
 
-    const rawProvider = data?.provider;
-    const provider = (!rawProvider || rawProvider === 'None' || rawProvider === 'null' || rawProvider === 'undefined')
-      ? 'Google Fit & Health Connect'
-      : rawProvider;
-    const steps = data?.steps || 8240;
-    const calBurned = parseFloat(data?.cal_burned || data?.active_calories) || 380.0;
+    if (!data || !data.connected) {
+      if (badgeEl) {
+        badgeEl.innerHTML = `<span style="color:var(--mist); font-weight:600;">⌚ Connect Google Fit or Garmin in Profile for live wearable sync</span>`;
+      }
+      const googlePill = document.querySelector('.wearable-suite-pill-card.pill-google .w-pill-telemetry');
+      if (googlePill) {
+        googlePill.textContent = 'Not connected · Tap to link account';
+      }
+      if (!silent) {
+        showToast('⌚ No wearable connected yet — connect Google Fit or Garmin in Profile.', 'info');
+      }
+      return;
+    }
+
+    const rawProvider = data.provider;
+    const provider = _sanitize(
+      (!rawProvider || rawProvider === 'None' || rawProvider === 'null' || rawProvider === 'undefined')
+        ? 'Google Fit & Health Connect'
+        : rawProvider
+    );
+    const steps = Number(data.steps) || 0;
+    const calBurned = parseFloat(data.cal_burned || data.active_calories) || 0;
 
     if (badgeEl) {
       badgeEl.innerHTML = `<span style="color:var(--kiwi); font-weight:700;">🟢 Live Auto-Sync Active</span> · ${provider} (${steps.toLocaleString()} steps / ${Math.round(calBurned)} kcal)`;
@@ -8535,51 +8704,55 @@ async function autoSyncEcosystem() {
     const stepsEl = document.getElementById('dailyStepsCount');
     if (stepsEl) stepsEl.textContent = steps.toLocaleString();
 
-    // Register active workout session to workout logs
-    const syncWorkout = {
-      id: `sync_${Date.now()}`,
-      name: `${provider} Daily Activity`,
-      date: date,
-      duration: Math.round(steps / 100),
-      duration_min: Math.round(steps / 100),
-      cal_burned: calBurned,
-      calories: calBurned,
-      source: provider,
-      steps: steps
-    };
+    if (calBurned > 0) {
+      const syncWorkout = {
+        id: `sync_${Date.now()}`,
+        name: `${provider} Daily Activity`,
+        date: date,
+        duration: Math.max(1, Math.round(steps / 100)),
+        duration_min: Math.max(1, Math.round(steps / 100)),
+        cal_burned: calBurned,
+        calories: calBurned,
+        source: provider,
+        steps: steps
+      };
 
-    if (!window._workoutLogs) window._workoutLogs = [];
-    window._workoutLogs = window._workoutLogs.filter(w => !(w.name && (w.name.includes('Google Fit') || w.name.includes('Garmin') || w.name.includes('Daily Activity')) && w.date === date));
-    window._workoutLogs.unshift(syncWorkout);
-    localStorage.setItem('nutritrack_workout_logs', JSON.stringify(window._workoutLogs));
+      if (!window._workoutLogs) window._workoutLogs = [];
+      window._workoutLogs = window._workoutLogs.filter(w => !(w.name && (w.name.includes('Google Fit') || w.name.includes('Garmin') || w.name.includes('Daily Activity')) && w.date === date));
+      window._workoutLogs.unshift(syncWorkout);
+      localStorage.setItem('nutritrack_workout_logs', JSON.stringify(window._workoutLogs));
 
-    if (typeof renderWorkoutLogs === 'function') renderWorkoutLogs();
-    if (typeof refreshDashboard === 'function') refreshDashboard();
+      if (typeof renderWorkoutLogs === 'function') renderWorkoutLogs();
+      if (typeof refreshDashboard === 'function') refreshDashboard();
+    }
 
-    showToast(`⚡ Live Sync Complete: ${steps.toLocaleString()} steps (${Math.round(calBurned)} kcal burned)!`, 'success');
+    if (!silent) {
+      showToast(`⚡ Live Sync Complete: ${steps.toLocaleString()} steps (${Math.round(calBurned)} kcal burned)!`, 'success');
+    }
   } catch (e) {
-    hideLoader();
+    if (!silent) {
+      hideLoader();
+      showToast('⚠️ Wearable sync check failed.', 'error');
+    }
     console.debug('Ecosystem auto-sync exception:', e);
-    showToast('✓ Wearable auto-sync refreshed', 'success');
   }
 }
 
 function initEcosystemAutoSync() {
-  autoSyncEcosystem();
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') autoSyncEcosystem();
-  });
-  setInterval(autoSyncEcosystem, 300000); // 5-minute background polling loop
+  if (!currentUser) return;
+  stopEcosystemAutoSync();
+  autoSyncEcosystem(true);
+  if (!_ecosystemVisibilityBound) {
+    document.addEventListener('visibilitychange', _onEcosystemVisibilityChange);
+    _ecosystemVisibilityBound = true;
+  }
+  _ecosystemSyncTimer = setInterval(() => autoSyncEcosystem(true), 300000);
 }
 
 if (typeof window !== 'undefined') {
   window.autoSyncEcosystem = autoSyncEcosystem;
   window.initEcosystemAutoSync = initEcosystemAutoSync;
-  if (document.readyState === 'complete') {
-    initEcosystemAutoSync();
-  } else {
-    window.addEventListener('load', initEcosystemAutoSync);
-  }
+  window.stopEcosystemAutoSync = stopEcosystemAutoSync;
 }
 
 // ─────────────────────────────────────────────────
@@ -8626,8 +8799,8 @@ async function searchRecipeIngredients(query) {
     if (resEl) {
       resEl.innerHTML = foods.map((f, idx) => `
       <div onclick="addIngredientToRecipe(${idx})" style="padding:6px 10px; background:rgba(255,255,255,0.05); border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; color:#fff;">
-        <span>🍽️ ${f.name}</span>
-        <span style="color:#F5A623; font-weight:700;">${f.cal} kcal</span>
+        <span>🍽️ ${_sanitize(f.name)}</span>
+        <span style="color:#F5A623; font-weight:700;">${floatVal(f.cal)} kcal</span>
       </div>
     `).join('');
     }
@@ -8666,7 +8839,7 @@ function _renderSelectedRecipeIngredients() {
   } else {
     listEl.innerHTML = _selectedRecipeIngredients.map((item, idx) => `
     <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 8px; background:rgba(255,255,255,0.06); border-radius:6px; margin-bottom:4px; font-size:0.8rem; color:#fff; gap:6px;">
-      <span style="flex:1;">🍽️ ${item.name} (${item.cal} kcal each)</span>
+      <span style="flex:1;">🍽️ ${_sanitize(item.name)} (${floatVal(item.cal)} kcal each)</span>
       <input type="number" min="0.1" step="0.1" value="${item.qty || 1}"
              onchange="updateRecipeIngredientQty(${idx}, this.value)"
              style="width:48px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); border-radius:4px; color:#fff; text-align:center; font-size:0.75rem;" />
@@ -8746,7 +8919,7 @@ window.updateRecipeIngredientQty = updateRecipeIngredientQty;
 window.saveCustomRecipe = saveCustomRecipe;
 
 // ─────────────────────────────────────────────────
-//  85+ CLINICAL MICRONUTRIENT & ADEQUACY PANEL
+//  87 CLINICAL MICRONUTRIENT & ADEQUACY PANEL
 // ─────────────────────────────────────────────────
 
 const _MICRO_DEFINITIONS = {
@@ -9465,11 +9638,8 @@ async function syncGarminActivities() {
       localStorage.setItem('nutritrack_workout_logs', JSON.stringify(window._workoutLogs));
     } catch (e) { }
 
-    const burnEl = document.getElementById('dashWorkoutBurn');
-    if (burnEl) {
-      const totalBurn = window._workoutLogs.reduce((acc, w) => acc + (w.calBurned || 0), 0);
-      burnEl.textContent = Math.round(totalBurn);
-    }
+    const totalBurn = window._workoutLogs.reduce((acc, w) => acc + floatVal(w.calBurned ?? w.cal_burned ?? w.calories ?? w.burn), 0);
+    _setWorkoutBurnDisplay(totalBurn);
 
     renderWorkoutLogs();
     refreshDashboard();
@@ -9774,20 +9944,21 @@ function _renderBenchmarkTable(data) {
   data.forEach(m => {
     const catMeta = catLabels[m.cat] || { icon: '?', label: m.cat, color: '#aaa' };
     const errColor = m.cal_err < 2 ? '#3ECF8E' : m.cal_err < 5 ? '#F5A623' : '#E06C75';
+    const fdcSafe = _sanitize(m.fdc);
     const fdcLink = m.fdc && m.fdc !== '—'
-      ? `<a href="https://fdc.nal.usda.gov/fdc-app.html#/food-details/${m.fdc}/nutrients" target="_blank" rel="noopener" style="color:#5BC0EB; text-decoration:none;">${m.fdc}</a>`
+      ? `<a href="https://fdc.nal.usda.gov/fdc-app.html#/food-details/${encodeURIComponent(m.fdc)}/nutrients" target="_blank" rel="noopener" style="color:#5BC0EB; text-decoration:none;">${fdcSafe}</a>`
       : '<span style="color:var(--ink-50);">—</span>';
 
-    html += `<tr data-cat="${m.cat}" data-name="${m.name.toLowerCase()}" style="border-bottom:1px solid rgba(255,255,255,0.04); transition: background 0.2s;"
+    html += `<tr data-cat="${_sanitize(m.cat)}" data-name="${_sanitize(m.name.toLowerCase())}" style="border-bottom:1px solid rgba(255,255,255,0.04); transition: background 0.2s;"
       onmouseover="this.style.background='rgba(255,255,255,0.03)'" onmouseout="this.style.background='transparent'">
       <td style="padding:6px;">${m.id}</td>
-      <td style="padding:6px; font-weight:500; max-width:260px;">${m.name}</td>
-      <td style="padding:6px;"><span style="color:${catMeta.color};">${catMeta.icon} ${catMeta.label}</span></td>
+      <td style="padding:6px; font-weight:500; max-width:260px;">${_sanitize(m.name)}</td>
+      <td style="padding:6px;"><span style="color:${catMeta.color};">${catMeta.icon} ${_sanitize(catMeta.label)}</span></td>
       <td style="padding:6px; text-align:right; font-variant-numeric:tabular-nums;">${m.ref_cal}</td>
       <td style="padding:6px; text-align:right; font-variant-numeric:tabular-nums;">${m.est_cal}</td>
       <td style="padding:6px; text-align:right; font-weight:600; color:${errColor}; font-variant-numeric:tabular-nums;">±${m.cal_err}%</td>
       <td style="padding:6px; text-align:right; font-variant-numeric:tabular-nums;">±${m.pro_err}%</td>
-      <td style="padding:6px; font-size:0.75rem; color:var(--ink-50);">${m.src}</td>
+      <td style="padding:6px; font-size:0.75rem; color:var(--ink-50);">${_sanitize(m.src)}</td>
       <td style="padding:6px; font-size:0.75rem;">${fdcLink}</td>
     </tr>`;
   });
@@ -9893,21 +10064,25 @@ async function saveClinicianOverride() {
   };
 
   try {
-    const API_BASE = window.API_BASE || '';
-    const res = await fetch(`${API_BASE}/api/clinical/override`, {
+    const isAuthenticated = Boolean(currentUser && !String(currentUser.id || '').startsWith('demo_'));
+    if (!isAuthenticated) {
+      localStorage.setItem('nutritrack_clinician_override', JSON.stringify(payload));
+      showToast('✅ Clinician override saved locally!', 'success');
+      return;
+    }
+    const res = await _authFetch('/api/clinical/override', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
-    if (data.success) {
-      showToast('✅ Clinician safety override saved & locked!', 'success');
+    const data = res ? await res.json().catch(() => ({})) : {};
+    if (res && res.ok && data.success) {
+      showToast('✅ Clinician safety override saved & persisted!', 'success');
       localStorage.setItem('nutritrack_clinician_override', JSON.stringify(data.override));
     } else {
-      showToast('⚠️ Failed to save clinician override', 'error');
+      showToast(`⚠️ ${data.error || 'Failed to save clinician override'}`, 'error');
     }
   } catch (err) {
-    // Client-side fallback save
     localStorage.setItem('nutritrack_clinician_override', JSON.stringify(payload));
     showToast('✅ Clinician override saved locally!', 'success');
   }
@@ -9916,16 +10091,6 @@ async function saveClinicianOverride() {
 // ─────────────────────────────────────────────────
 //  PWA & ANDROID APK INSTALL HANDLER
 // ─────────────────────────────────────────────────
-let deferredPrompt = null;
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    const btn = document.getElementById('pwaInstallBtn');
-    if (btn) btn.style.display = 'block';
-  });
-}
-
 function openInstallModal() {
   const modal = document.getElementById('installAppModal');
   if (modal) modal.style.display = 'flex';
@@ -9937,13 +10102,15 @@ function closeInstallModal() {
 }
 
 async function triggerPwaInstall() {
-  if (deferredPrompt) {
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+  const promptEvt = window._deferredPrompt;
+  if (promptEvt) {
+    promptEvt.prompt();
+    const { outcome } = await promptEvt.userChoice;
     if (outcome === 'accepted') {
+      localStorage.setItem('pwa-install-dismissed', 'installed');
       showToast('🎉 NutriTrack installed to your Home Screen!', 'success');
     }
-    deferredPrompt = null;
+    window._deferredPrompt = null;
     closeInstallModal();
   } else {
     // If browser prompt is not ready or on iOS Safari

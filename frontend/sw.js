@@ -14,19 +14,20 @@
  *   - Images                           → Stale While Revalidate
  */
 
-const CACHE_NAME = 'nutritrack-v53';
+const CACHE_NAME = 'nutritrack-v54';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/Style.css',
-  '/DashboardRestyle.css',
-  '/Theme.css',
-  '/App.js',
-  '/IndexedDB.js',
-  '/Foods.js',
+  '/Style.css?v=42',
+  '/DashboardRestyle.css?v=18',
+  '/Theme.css?v=10',
+  '/App.js?v=89',
+  '/IndexedDB.js?v=2',
+  '/Foods.js?v=36',
   '/sample_meals.js',
-  '/i18n.js',
-  '/ThemeToggle.js',
+  '/sample_meals.js?v=2',
+  '/i18n.js?v=36',
+  '/ThemeToggle.js?v=9',
   '/llms.txt',
   '/manifest.json',
   '/logo-nav.webp',
@@ -76,6 +77,16 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+const PUBLIC_CACHEABLE_API_PREFIXES = [
+  '/api/foods/',
+  '/api/benchmark/',
+  '/api/challenges',
+];
+
+function _isPublicCacheableApi(pathname) {
+  return PUBLIC_CACHEABLE_API_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
 // ─── Fetch: smart caching strategy ──────────────────────
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -87,13 +98,13 @@ self.addEventListener('fetch', (event) => {
   // Skip chrome-extension, devtools, etc.
   if (!url.protocol.startsWith('http')) return;
 
-  // API calls → Network First
+  // API calls → Network First (cache public catalog routes only; return 503 when offline)
   if (url.pathname.startsWith('/api/')) {
+    const cacheable = _isPublicCacheableApi(url.pathname);
     event.respondWith(
       fetch(req)
         .then((response) => {
-          // Cache successful GET API responses
-          if (response.ok && response.status !== 206) {
+          if (cacheable && response.ok && response.status !== 206) {
             const clone = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
           }
@@ -101,10 +112,14 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() =>
           caches.match(req).then((cached) => {
-            if (cached) return cached;
+            if (cached && cacheable) return cached;
             return new Response(
-              JSON.stringify({ offline: true, message: 'You are currently offline. Showing cached app data.' }),
-              { headers: { 'Content-Type': 'application/json' }, status: 200 }
+              JSON.stringify({
+                error: 'offline',
+                offline: true,
+                message: 'You are currently offline. Local data is stored in IndexedDB.',
+              }),
+              { headers: { 'Content-Type': 'application/json' }, status: 503 }
             );
           })
         )
@@ -171,11 +186,31 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// ─── Background Sync (future: queue offline food logs) ──
+// ─── Background Sync: trigger IndexedDB queue replay ─────
 self.addEventListener('sync', (event) => {
   if (event.tag === 'sync-food-logs') {
-    console.log('[SW] Syncing food logs...');
-    // Future: replay queued POST /api/logs requests
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window' }).then((clients) => {
+        clients.forEach((client) => client.postMessage({ type: 'SYNC_OFFLINE_LOGS' }));
+      })
+    );
+  }
+});
+
+// ─── Client messages (logout cache purge, etc.) ─────────
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'CLEAR_API_CACHE') {
+    event.waitUntil(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.keys().then((requests) =>
+          Promise.all(
+            requests
+              .filter((r) => new URL(r.url).pathname.startsWith('/api/'))
+              .map((r) => cache.delete(r))
+          )
+        )
+      )
+    );
   }
 });
 

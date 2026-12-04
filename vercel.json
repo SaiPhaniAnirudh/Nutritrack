@@ -41,6 +41,8 @@
     { "source": "/logo-loader.svg", "destination": "/frontend/logo-loader.svg" },
     { "source": "/google48fa25baafab220f.html", "destination": "/frontend/google48fa25baafab220f.html" },
     { "source": "/icons/(.*)", "destination": "/frontend/icons/$1" },
+    { "source": "/downloads/(.*)", "destination": "/frontend/downloads/$1" },
+    { "source": "/sample_meals/(.*)", "destination": "/frontend/sample_meals/$1" },
     { "source": "/api/(.*)", "destination": "/api/index.py" },
     { "source": "/(.*)", "destination": "/frontend/index.html" }
   ]

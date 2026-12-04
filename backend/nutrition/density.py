@@ -5,7 +5,7 @@ empirical food bulk densities from USDA Agricultural Handbook No. 102 and
 peer-reviewed food physics benchmarks.
 """
 
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 
 # Empirical Bulk Densities (g/cm³ or g/ml)
 FOOD_BULK_DENSITIES = {

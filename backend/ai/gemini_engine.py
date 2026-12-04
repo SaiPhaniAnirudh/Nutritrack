@@ -19,7 +19,7 @@ import time
 import requests
 
 GEMINI_25_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-GEMINI_15_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent"
+GEMINI_LITE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent"
 _GEMINI_INVALID_KEY = False
 
 GEMINI_FOOD_PROMPT = """Analyze this food photo with clinical precision and identify every food item present.
@@ -83,8 +83,8 @@ def analyze_food_photo(image_base64, api_key=None):
 
     start_time = time.time()
 
-    # Try Gemini 2.5 Flash first, fallback to 1.5 Flash
-    for url, model_name in [(GEMINI_25_URL, "gemini-2.5-flash"), (GEMINI_15_URL, "gemini-1.5-flash")]:
+    # Try Gemini 2.5 Flash first, fallback to Gemini 2.5 Flash-Lite
+    for url, model_name in [(GEMINI_25_URL, "gemini-2.5-flash"), (GEMINI_LITE_URL, "gemini-2.5-flash-lite")]:
         try:
             res = _call_gemini(url, key, image_base64)
             if res.get("success"):
@@ -233,7 +233,7 @@ def analyze_nutrition_label(image_base64, api_key=None):
         return {"success": False, "error": "GEMINI_API_KEY not configured"}
 
     start_time = time.time()
-    for url, model_name in [(GEMINI_25_URL, "gemini-2.5-flash"), (GEMINI_15_URL, "gemini-1.5-flash")]:
+    for url, model_name in [(GEMINI_25_URL, "gemini-2.5-flash"), (GEMINI_LITE_URL, "gemini-2.5-flash-lite")]:
         try:
             full_url = f"{url}?key={key}"
             payload = {

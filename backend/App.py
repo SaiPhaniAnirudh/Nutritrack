@@ -462,7 +462,7 @@ class FoodLog(db.Model):
     iron   = db.Column(db.Float, default=0)
     folate = db.Column(db.Float, default=0)
 
-    # Extended Nutrients (67+ USDA panel stored as JSON)
+    # Extended Nutrients (87 USDA panel stored as JSON)
     extended_nutrients = db.Column(db.JSON, default=dict)
     nutrient_source    = db.Column(db.String(100), default='manual')
     serving_size       = db.Column(db.String(100), default='1 serving')
@@ -674,34 +674,136 @@ class BarcodeCache(db.Model):
             return None
 
 
+class ClinicalOverride(db.Model):
+    __tablename__ = 'clinical_overrides'
+
+    id                    = db.Column(db.Integer, primary_key=True)
+    user_id               = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False, index=True)
+    clinician_license_id  = db.Column(db.String(80), nullable=False)
+    custom_calorie_floor  = db.Column(db.Integer)
+    custom_protein_cap_g  = db.Column(db.Integer)
+    clinical_notes        = db.Column(db.String(500))
+    active                = db.Column(db.Boolean, default=True)
+    created_at            = db.Column(db.DateTime(timezone=True),
+                                      default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "audit_id": f"CLIN-AUD-{self.id}",
+            "user_id": self.user_id,
+            "status": "active" if self.active else "inactive",
+            "clinician_license_id": self.clinician_license_id,
+            "custom_calorie_floor": self.custom_calorie_floor,
+            "custom_protein_cap_g": self.custom_protein_cap_g,
+            "clinical_notes": self.clinical_notes,
+            "timestamp": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class ClinicalAuditEvent(db.Model):
+    __tablename__ = 'clinical_audit_events'
+
+    id           = db.Column(db.Integer, primary_key=True)
+    user_id      = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False, index=True)
+    event_type   = db.Column(db.String(80), nullable=False)
+    severity     = db.Column(db.String(50), default='INFO')
+    detail       = db.Column(db.String(500), nullable=False)
+    action_taken = db.Column(db.String(255), nullable=False)
+    created_at   = db.Column(db.DateTime(timezone=True),
+                             default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "timestamp": self.created_at.isoformat() if self.created_at else None,
+            "event_type": self.event_type,
+            "severity": self.severity,
+            "detail": self.detail,
+            "action_taken": self.action_taken,
+        }
+
+
+# Lightweight in-process telemetry tracker (real runtime counts, no synthetic percentages)
+_APP_STARTED_AT = time.time()
+_RUNTIME_METRICS = {
+    "total_requests": 0,
+    "error_responses": 0,
+    "endpoint_timings_ms": {},
+}
+
+
+@app.before_request
+def _track_request_start():
+    g._req_started_at = time.perf_counter()
+
+
+@app.after_request
+def _track_request_end(response):
+    try:
+        _RUNTIME_METRICS["total_requests"] += 1
+        if response.status_code >= 500:
+            _RUNTIME_METRICS["error_responses"] += 1
+        started = getattr(g, "_req_started_at", None)
+        if started is not None and request.path.startswith("/api/"):
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+            bucket = _RUNTIME_METRICS["endpoint_timings_ms"].setdefault(request.path, [])
+            bucket.append(elapsed_ms)
+            if len(bucket) > 100:
+                del bucket[:-100]
+    except Exception:
+        pass
+    return response
+
+
+def _csv_safe(value):
+    """Neutralize spreadsheet formula injection (CSV/Excel leading =,+,-,@,\\t,\\r)."""
+    if value is None:
+        return ''
+    s = str(value)
+    if s and s[0] in ('=', '+', '-', '@', '\t', '\r'):
+        return "'" + s
+    return s
+
+
 with app.app_context():
     try:
         db.create_all()
-        # Migration for missing columns in production
-        columns_to_add = [
-            ("users", "diet_type VARCHAR(20)"),
-            ("users", "goal_sugar FLOAT DEFAULT 50"),
-            ("users", "goal_sodium FLOAT DEFAULT 2300"),
-            ("users", "goal_chol FLOAT DEFAULT 300"),
-            ("users", "goal_vit_d FLOAT DEFAULT 20"),
-            ("users", "goal_iron FLOAT DEFAULT 18"),
-            ("users", "goal_folate FLOAT DEFAULT 400"),
-            ("users", "goal_water_ml INTEGER DEFAULT 2000"),
-            ("users", "dob VARCHAR(20)"),
-            ("food_logs", "fiber FLOAT DEFAULT 0"),
-            ("food_logs", "sugar FLOAT DEFAULT 0"),
-            ("food_logs", "sodium FLOAT DEFAULT 0"),
-            ("food_logs", "chol FLOAT DEFAULT 0"),
-            ("food_logs", "vit_d FLOAT DEFAULT 0"),
-            ("food_logs", "iron FLOAT DEFAULT 0"),
-            ("food_logs", "folate FLOAT DEFAULT 0"),
-        ]
-        for table, col in columns_to_add:
+        # Migration for missing columns in production — inspect first to avoid failing DDL on every boot
+        from sqlalchemy import inspect as _sa_inspect
+        _inspector = _sa_inspect(db.engine)
+        _existing_cols = {}
+        for tbl in ("users", "food_logs"):
             try:
-                db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {col};"))
-                db.session.commit()
+                _existing_cols[tbl] = {c["name"] for c in _inspector.get_columns(tbl)}
             except Exception:
-                db.session.rollback()
+                _existing_cols[tbl] = set()
+
+        columns_to_add = [
+            ("users", "diet_type", "VARCHAR(20)"),
+            ("users", "goal_sugar", "FLOAT DEFAULT 50"),
+            ("users", "goal_sodium", "FLOAT DEFAULT 2300"),
+            ("users", "goal_chol", "FLOAT DEFAULT 300"),
+            ("users", "goal_vit_d", "FLOAT DEFAULT 15"),
+            ("users", "goal_iron", "FLOAT DEFAULT 18"),
+            ("users", "goal_folate", "FLOAT DEFAULT 400"),
+            ("users", "goal_water_ml", "INTEGER DEFAULT 2000"),
+            ("users", "dob", "VARCHAR(20)"),
+            ("food_logs", "fiber", "FLOAT DEFAULT 0"),
+            ("food_logs", "sugar", "FLOAT DEFAULT 0"),
+            ("food_logs", "sodium", "FLOAT DEFAULT 0"),
+            ("food_logs", "chol", "FLOAT DEFAULT 0"),
+            ("food_logs", "vit_d", "FLOAT DEFAULT 0"),
+            ("food_logs", "iron", "FLOAT DEFAULT 0"),
+            ("food_logs", "folate", "FLOAT DEFAULT 0"),
+        ]
+        for table, col_name, col_def in columns_to_add:
+            if col_name not in _existing_cols.get(table, set()):
+                try:
+                    db.session.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def};"))
+                    db.session.commit()
+                except Exception:
+                    db.session.rollback()
 
         print("✅ Database tables initialized.")
     except Exception as e:
@@ -849,31 +951,42 @@ def update_profile():
     goals = data.get('goals', {})
     stats = data.get('body_stats', {})
 
-    if 'name' in data:
-        user.name = data['name'].strip() or user.name
+    if 'name' in data and isinstance(data['name'], str):
+        user.name = data['name'].strip()[:120] or user.name
 
-    # Update body stats
-    if stats.get('dob'):         user.dob         = stats['dob']
-    if stats.get('weight'):      user.weight      = float(stats['weight'])
-    if stats.get('weight_unit'): user.weight_unit = stats['weight_unit']
-    if stats.get('height'):      user.height      = float(stats['height'])
-    if stats.get('height_unit'): user.height_unit = stats['height_unit']
-    if stats.get('gender'):      user.gender      = stats['gender']
-    if stats.get('diet_goal'):   user.diet_goal   = stats['diet_goal']
-    if stats.get('diet_type'):   user.diet_type   = stats['diet_type']
+    try:
+        # Update body stats
+        if stats.get('dob'):         user.dob         = str(stats['dob'])[:20]
+        if stats.get('weight'):
+            w = float(stats['weight'])
+            if not (20 <= w <= 500):
+                return jsonify({'error': 'Weight must be between 20 and 500'}), 400
+            user.weight = w
+        if stats.get('weight_unit') in ('kg', 'lbs'): user.weight_unit = stats['weight_unit']
+        if stats.get('height'):
+            h = float(stats['height'])
+            if not (50 <= h <= 300):
+                return jsonify({'error': 'Height must be between 50 and 300'}), 400
+            user.height = h
+        if stats.get('height_unit') in ('cm', 'ft', 'in'): user.height_unit = stats['height_unit']
+        if stats.get('gender'):      user.gender      = str(stats['gender'])[:20]
+        if stats.get('diet_goal'):   user.diet_goal   = str(stats['diet_goal'])[:40]
+        if stats.get('diet_type'):   user.diet_type   = str(stats['diet_type'])[:20]
 
-    # Update nutrition goals
-    if 'calories' in goals: user.goal_calories = int(goals['calories'])
-    if 'protein' in goals:  user.goal_protein  = int(goals['protein'])
-    if 'carbs' in goals:    user.goal_carbs    = int(goals['carbs'])
-    if 'fat' in goals:      user.goal_fat      = int(goals['fat'])
-    if 'fiber' in goals:    user.goal_fiber    = int(goals['fiber'])
-    if 'sugar' in goals:    user.goal_sugar    = int(goals['sugar'])
-    if 'sodium' in goals:   user.goal_sodium   = int(goals['sodium'])
-    if 'chol' in goals:     user.goal_chol     = int(goals['chol'])
-    if 'vit_d' in goals:    user.goal_vit_d    = int(goals['vit_d'])
-    if 'iron' in goals:     user.goal_iron     = int(goals['iron'])
-    if 'folate' in goals:   user.goal_folate   = int(goals['folate'])
+        # Update nutrition goals
+        if 'calories' in goals: user.goal_calories = max(500, min(10000, int(goals['calories'])))
+        if 'protein' in goals:  user.goal_protein  = max(10, min(600, int(goals['protein'])))
+        if 'carbs' in goals:    user.goal_carbs    = max(0, min(1200, int(goals['carbs'])))
+        if 'fat' in goals:      user.goal_fat      = max(10, min(400, int(goals['fat'])))
+        if 'fiber' in goals:    user.goal_fiber    = max(0, min(200, int(goals['fiber'])))
+        if 'sugar' in goals:    user.goal_sugar    = max(0, min(500, int(goals['sugar'])))
+        if 'sodium' in goals:   user.goal_sodium   = max(0, min(15000, int(goals['sodium'])))
+        if 'chol' in goals:     user.goal_chol     = max(0, min(2000, int(goals['chol'])))
+        if 'vit_d' in goals:    user.goal_vit_d    = max(0, min(500, int(goals['vit_d'])))
+        if 'iron' in goals:     user.goal_iron     = max(0, min(200, int(goals['iron'])))
+        if 'folate' in goals:   user.goal_folate   = max(0, min(5000, int(goals['folate'])))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid numeric profile or goal value'}), 400
     try:
         db.session.commit()
         return jsonify(user.to_dict())
@@ -957,22 +1070,23 @@ def add_log():
 
 
 @app.route('/api/logs/<string:log_id>', methods=['DELETE'])
-@jwt_required(optional=True)
+@jwt_required()
 @db_retry
 def delete_log(log_id):
     uid = get_jwt_identity()
     if not log_id.isdigit():
-        return jsonify({'deleted': True, 'notice': 'non-numeric id'}), 200
+        return jsonify({'error': 'Log not found'}), 404
     try:
-        if uid:
-            log = FoodLog.query.filter_by(id=int(log_id), user_id=uid).first()
-            if log:
-                db.session.delete(log)
-                db.session.commit()
-        return jsonify({'deleted': True})
-    except Exception as e:
-        print(f"Error deleting log: {e}")
+        log = FoodLog.query.filter_by(id=int(log_id), user_id=uid).first()
+        if not log:
+            return jsonify({'error': 'Log not found'}), 404
+        db.session.delete(log)
+        db.session.commit()
         return jsonify({'deleted': True}), 200
+    except Exception as e:
+        db.session.rollback()
+        print(f"Error deleting log: {e}")
+        return jsonify({'error': 'Internal server error'}), 500
 
 
 @app.route('/api/logs/summary', methods=['GET'])
@@ -1039,7 +1153,8 @@ def search_foods():
     Returns items normalized to the FOODS shape.
     """
     q = (request.args.get('q') or '').strip()
-    limit = min(int(request.args.get('limit', 20)), 50)
+    raw_limit = request.args.get('limit', 20, type=int) or 20
+    limit = max(1, min(raw_limit, 50))
 
     if len(q) < 2:
         return jsonify([])
@@ -1059,13 +1174,13 @@ def search_foods():
                 'pro': m['pro'],
                 'carb': m['carb'],
                 'fat': m['fat'],
-                'fiber': 3.0,
-                'sugar': 2.0,
-                'sodium': 320.0,
-                'chol': 0.0,
-                'vit_d': 0.0,
-                'iron': 2.1,
-                'folate': 35.0,
+                'fiber': m.get('fiber', 0.0),
+                'sugar': m.get('sugar', 0.0),
+                'sodium': m.get('sodium', 0.0),
+                'chol': m.get('chol', 0.0),
+                'vit_d': m.get('vit_d', 0.0),
+                'iron': m.get('iron', 0.0),
+                'folate': m.get('folate', 0.0),
                 'cat': m.get('cat', 'other'),
                 'source': 'USDA / IFCT Reference',
             })
@@ -1402,32 +1517,49 @@ def barcode_food(barcode):
 
 
 @app.route('/api/foods/barcode/<string:barcode>/learn', methods=['POST'])
+@limiter.limit('20 per hour')
+@jwt_required()
+@db_retry
 def learn_barcode(barcode):
-    """Crowd-source unknown barcode from user OCR or manual entry to close the database scale gap."""
+    """Crowd-source unknown barcode from authenticated user OCR or manual entry."""
     barcode = barcode.strip()
-    if not barcode:
-        return jsonify({'success': False, 'error': 'Barcode required'}), 400
+    if not barcode or not re.match(r'^[A-Za-z0-9\-]{4,32}$', barcode):
+        return jsonify({'success': False, 'error': 'Invalid barcode format'}), 400
+
+    existing = BarcodeCache.query.filter_by(barcode=barcode).first()
+    if existing and existing.source in ('openfoodfacts', 'usda_fdc'):
+        return jsonify({'success': False, 'error': 'Verified barcode entry cannot be overwritten'}), 409
 
     payload = request.get_json() or {}
-    name = payload.get('name') or f"Product #{barcode}"
-    item = {
-        'id': f"barcode_{barcode}",
-        'name': name.title(),
-        'emoji': payload.get('emoji', '📦'),
-        'cal': float(payload.get('cal', 0)),
-        'pro': float(payload.get('pro', 0)),
-        'carb': float(payload.get('carb', 0)),
-        'fat': float(payload.get('fat', 0)),
-        'fiber': float(payload.get('fiber', 0)),
-        'sugar': float(payload.get('sugar', 0)),
-        'sodium': float(payload.get('sodium', 0)),
-        'chol': float(payload.get('chol', 0)),
-        'vit_d': float(payload.get('vit_d', 0)),
-        'iron': float(payload.get('iron', 0)),
-        'folate': float(payload.get('folate', 0)),
-        'cat': 'packaged',
-        'source': 'NutriTrack Crowd-Sourced OCR',
-    }
+    raw_name = str(payload.get('name') or f"Product #{barcode}").strip()
+    clean_name = re.sub(r'[<>"\']', '', raw_name)[:120] or f"Product #{barcode}"
+
+    try:
+        def _bound(key, max_val=10000.0):
+            val = float(payload.get(key, 0) or 0)
+            return max(0.0, min(max_val, round(val, 2)))
+
+        item = {
+            'id': f"barcode_{barcode}",
+            'name': clean_name.title(),
+            'emoji': str(payload.get('emoji', '📦'))[:4],
+            'cal': _bound('cal', 5000.0),
+            'pro': _bound('pro', 500.0),
+            'carb': _bound('carb', 500.0),
+            'fat': _bound('fat', 500.0),
+            'fiber': _bound('fiber', 300.0),
+            'sugar': _bound('sugar', 500.0),
+            'sodium': _bound('sodium', 25000.0),
+            'chol': _bound('chol', 5000.0),
+            'vit_d': _bound('vit_d', 500.0),
+            'iron': _bound('iron', 500.0),
+            'folate': _bound('folate', 5000.0),
+            'cat': 'packaged',
+            'source': 'NutriTrack Crowd-Sourced OCR',
+        }
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'Invalid nutrient values'}), 400
+
     _save_to_barcode_cache(barcode, item['name'], item, 'crowd_sourced_ocr')
     return jsonify({'success': True, 'barcode': barcode, 'item': item})
 
@@ -1641,10 +1773,13 @@ def save_meal_template():
     if not name or not items or not isinstance(items, list):
         return jsonify({'error': 'Template name and items required'}), 400
 
-    tot_cal  = sum(float(i.get('cal', 0)) for i in items)
-    tot_pro  = sum(float(i.get('pro', 0)) for i in items)
-    tot_carb = sum(float(i.get('carb', 0)) for i in items)
-    tot_fat  = sum(float(i.get('fat', 0)) for i in items)
+    try:
+        tot_cal  = sum(float(i.get('cal', 0) or 0) for i in items if isinstance(i, dict))
+        tot_pro  = sum(float(i.get('pro', 0) or 0) for i in items if isinstance(i, dict))
+        tot_carb = sum(float(i.get('carb', 0) or 0) for i in items if isinstance(i, dict))
+        tot_fat  = sum(float(i.get('fat', 0) or 0) for i in items if isinstance(i, dict))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid numeric values in template items'}), 400
 
     try:
         tpl = MealTemplate(
@@ -1688,23 +1823,27 @@ def delete_meal_template(template_id):
 #  VOICE FOOD LOG PARSER
 # ══════════════════════════════════════════════════
 
+_VOICE_QTY_WORDS = {
+    'half': 0.5, 'quarter': 0.25, 'a': 1.0, 'an': 1.0, 'one': 1.0,
+    'two': 2.0, 'three': 3.0, 'four': 4.0, 'five': 5.0,
+    'six': 6.0, 'seven': 7.0, 'eight': 8.0, 'nine': 9.0, 'ten': 10.0,
+}
+
+
 @app.route('/api/ai/parse-voice', methods=['POST'])
+@limiter.limit('60 per minute')
 @jwt_required(optional=True)
 def parse_voice_log():
     """
     Takes spoken text (e.g. "I had 2 boiled eggs and a cup of chai"),
-    extracts food names and quantities, and looks up each item in Supabase base_foods.
+    extracts quantities and food names, scales macros by quantity,
+    and looks up each item in Supabase base_foods / reference catalog.
     """
     data = request.get_json() or {}
-    text_transcript = (data.get('transcript') or '').strip()
+    text_transcript = (data.get('transcript') or '').strip()[:500]
     if not text_transcript:
         return jsonify({'items': []})
 
-    # Basic regex / rule extraction for common voice patterns
-    # e.g., "2 eggs", "one apple", "bowl of dal"
-    # We enrich each recognized item by looking up in Supabase
-    import re
-    # Splitting by " and ", ",", " with ", " plus "
     parts = re.split(r'\b(?:and|with|plus|,|\.)\b', text_transcript.lower())
     found_items = []
 
@@ -1712,28 +1851,67 @@ def parse_voice_log():
         part = part.strip()
         if not part or len(part) < 2:
             continue
-        # Remove common preamble phrases
-        clean = re.sub(r'^(i had|i ate|logged|had|ate|one|a|an|two|2|three|3|some)\s+', '', part).strip()
+
+        # Strip conversational preamble ("I had", "I ate", etc.)
+        clean = re.sub(r'^(?:i\s+had|i\s+ate|logged|had|ate|some)\s+', '', part).strip()
+
+        # Extract leading numeric or word quantity before stripping it
+        qty = 1.0
+        qty_match = re.match(
+            r'^(\d+(?:\.\d+)?|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|a|an)\b\s*(?:of\s+)?(?:(?:cup|cups|bowl|bowls|plate|plates|piece|pieces|pcs|slice|slices|serving|servings|glass|glasses)\s+(?:of\s+)?)?',
+            clean,
+        )
+        if qty_match:
+            token = qty_match.group(1)
+            qty = _VOICE_QTY_WORDS.get(token, float(token) if re.match(r'^\d+(?:\.\d+)?$', token) else 1.0)
+            qty = max(0.25, min(20.0, qty))
+            clean = clean[qty_match.end():].strip()
+
         if not clean:
             clean = part
 
         matched = _find_closest_food(clean)
+        if not matched:
+            try:
+                from backend.nutrition.food_reference import search_reference_foods
+                ref_hits = search_reference_foods(clean, limit=1)
+                if ref_hits:
+                    r0 = ref_hits[0]
+                    matched = {
+                        'id': f"ref_{r0['target']}",
+                        'name': r0['name'],
+                        'calories': r0['cal'],
+                        'protein': r0['pro'],
+                        'carbs': r0['carb'],
+                        'fat': r0['fat'],
+                        'fiber': r0.get('fiber', 0.0),
+                        'sugar': r0.get('sugar', 0.0),
+                        'sodium': r0.get('sodium', 0.0),
+                        'chol': r0.get('chol', 0.0),
+                        'vit_d': r0.get('vit_d', 0.0),
+                        'iron': r0.get('iron', 0.0),
+                        'folate': r0.get('folate', 0.0),
+                    }
+            except Exception:
+                pass
+
         if matched:
             found_items.append({
                 'id': f"db_{matched.get('id', '')}",
                 'name': (matched.get('name') or clean).title(),
                 'emoji': '🍽️',
-                'cal': round(float(matched.get('calories') or 0), 1),
-                'pro': round(float(matched.get('protein') or 0), 1),
-                'carb': round(float(matched.get('carbs') or 0), 1),
-                'fat': round(float(matched.get('fat') or 0), 1),
-                'fiber': round(float(matched.get('fiber') or 0), 1),
-                'sugar': round(float(matched.get('sugar') or 0), 1),
-                'sodium': round(float(matched.get('sodium') or 0), 1),
-                'chol': round(float(matched.get('chol') or 0), 1),
-                'vit_d': 0.0,
-                'iron': 0.0,
-                'folate': 0.0,
+                'quantity': qty,
+                'cal': round(float(matched.get('calories') or 0) * qty, 1),
+                'pro': round(float(matched.get('protein') or 0) * qty, 1),
+                'carb': round(float(matched.get('carbs') or 0) * qty, 1),
+                'fat': round(float(matched.get('fat') or 0) * qty, 1),
+                'fiber': round(float(matched.get('fiber') or 0) * qty, 1),
+                'sugar': round(float(matched.get('sugar') or 0) * qty, 1),
+                'sodium': round(float(matched.get('sodium') or 0) * qty, 1),
+                'chol': round(float(matched.get('chol') or 0) * qty, 1),
+                'vit_d': round(float(matched.get('vit_d') or 0) * qty, 1),
+                'iron': round(float(matched.get('iron') or 0) * qty, 1),
+                'folate': round(float(matched.get('folate') or 0) * qty, 1),
                 'source': 'db',
             })
 
@@ -1793,6 +1971,7 @@ def _food_matches_diet(name, diet_type):
 
 
 @app.route('/api/ai/recommend', methods=['POST'])
+@limiter.limit('30 per minute')
 @jwt_required(optional=True)
 def recommend_meals():
     """
@@ -1802,8 +1981,11 @@ def recommend_meals():
     base_foods has no explicit veg/vegan column).
     """
     data = request.get_json() or {}
-    rem_cal = float(data.get('rem_cal', 500))
-    rem_pro = float(data.get('rem_pro', 30))
+    try:
+        rem_cal = max(0.0, min(10000.0, float(data.get('rem_cal', 500))))
+        rem_pro = max(0.0, min(1000.0, float(data.get('rem_pro', 30))))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'rem_cal and rem_pro must be numeric'}), 400
     diet_type = (data.get('diet_type') or 'nonveg').lower()
 
     if not supabase:
@@ -1974,8 +2156,32 @@ def join_challenge(challenge_id):
 @app.route('/api/challenges/leaderboard/<int:challenge_id>', methods=['GET'])
 @db_retry
 def challenge_leaderboard(challenge_id):
-    participants = ChallengeParticipant.query.filter_by(challenge_id=challenge_id).order_by(ChallengeParticipant.current_val.desc()).limit(20).all()
-    return jsonify([p.to_dict() for p in participants])
+    participants = (
+        ChallengeParticipant.query
+        .filter_by(challenge_id=challenge_id)
+        .order_by(ChallengeParticipant.current_val.desc())
+        .limit(20)
+        .all()
+    )
+    user_ids = [p.user_id for p in participants]
+    users_by_id = {}
+    if user_ids:
+        users_by_id = {u.id: u for u in User.query.filter(User.id.in_(user_ids)).all()}
+
+    board = []
+    for rank, p in enumerate(participants, 1):
+        u = users_by_id.get(p.user_id)
+        raw_name = (u.name or 'User').strip() if u else 'User'
+        first_part = raw_name.split()[0] if raw_name else 'User'
+        board.append({
+            'rank': rank,
+            'challengeId': p.challenge_id,
+            'userName': first_part,
+            'currentVal': p.current_val,
+            'completed': p.completed,
+            'joined_at': p.joined_at.isoformat() if p.joined_at else None,
+        })
+    return jsonify(board)
 
 
 # ══════════════════════════════════════════════════
@@ -1986,7 +2192,7 @@ def challenge_leaderboard(challenge_id):
 @jwt_required()
 @db_retry
 def export_logs_csv():
-    """Download food logs as a clinical-grade CSV spreadsheet covering all 67+ nutrients."""
+    """Download food logs as a clinical-grade CSV spreadsheet covering all 87 verified nutrients."""
     uid = get_jwt_identity()
     logs = FoodLog.query.filter_by(user_id=uid).order_by(FoodLog.date.desc(), FoodLog.id.desc()).all()
 
@@ -2006,11 +2212,11 @@ def export_logs_csv():
 
     for l in logs:
         row = [
-            l.date,
-            l.meal_type,
-            l.name,
-            l.serving_size or '1 serving',
-            l.nutrient_source or 'manual'
+            _csv_safe(l.date),
+            _csv_safe(l.meal_type),
+            _csv_safe(l.name),
+            _csv_safe(l.serving_size or '1 serving'),
+            _csv_safe(l.nutrient_source or 'manual')
         ]
         ext = l.extended_nutrients or {}
         
@@ -2036,7 +2242,7 @@ def export_logs_csv():
         writer.writerow(row)
 
     response = Response(output.getvalue(), mimetype='text/csv')
-    response.headers['Content-Disposition'] = 'attachment; filename=nutritrack_clinical_logs_82nutrients.csv'
+    response.headers['Content-Disposition'] = f'attachment; filename=nutritrack_clinical_logs_{len(extended_fields)}nutrients.csv'
     return response
 
 
@@ -2116,16 +2322,17 @@ def delete_workout(log_id):
 # ══════════════════════════════════════════════════
 
 @app.route('/api/ai/chat', methods=['POST'])
+@limiter.limit('30 per minute;300 per day')
 @jwt_required(optional=True)
 @db_retry
 def ai_chat():
     """
     NutriBot — High-Speed Conversational AI Nutritionist.
     Powered by Groq (Llama 3.3 70B) with Gemini fallback, aware of
-    user's goals, today's logged food, remaining macros, and 67+ micronutrient gaps.
+    user's goals, today's logged food, remaining macros, and 87 nutrient gaps.
     """
     data = request.get_json() or {}
-    message = (data.get('message') or '').strip()
+    message = (data.get('message') or '').strip()[:1000]
     if not message:
         return jsonify({'response': 'Please enter a message.', 'reply': 'Please enter a message.'})
 
@@ -2265,6 +2472,7 @@ def get_glp1_status():
 # ══════════════════════════════════════════════════
 
 @app.route('/api/ai/corrections', methods=['POST'])
+@limiter.limit('60 per hour')
 @jwt_required(optional=True)
 @db_retry
 def save_scan_correction():
@@ -2275,10 +2483,13 @@ def save_scan_correction():
     uid = get_jwt_identity() or 'anonymous'
     data = request.get_json() or {}
 
-    orig_food = data.get('original_food') or ''
-    corr_food = data.get('corrected_food') or orig_food
-    orig_cal = float(data.get('original_cal') or 0)
-    corr_cal = float(data.get('corrected_cal') or orig_cal)
+    orig_food = str(data.get('original_food') or '').strip()[:200]
+    corr_food = str(data.get('corrected_food') or orig_food).strip()[:200]
+    try:
+        orig_cal = float(data.get('original_cal') or 0)
+        corr_cal = float(data.get('corrected_cal') or orig_cal)
+    except (TypeError, ValueError):
+        return jsonify({'error': 'original_cal and corrected_cal must be numbers'}), 400
 
     record = user_corrections.record_scan_correction(
         user_id=uid,
@@ -2300,7 +2511,7 @@ def save_scan_correction():
 @db_retry
 def export_apple_health():
     """
-    Exports food logs and 67+ micronutrients in Apple HealthKit JSON format.
+    Exports food logs and 87 nutrients in Apple HealthKit JSON format.
     """
     uid = get_jwt_identity()
     today = _today()
@@ -2355,6 +2566,7 @@ def sync_garmin():
 # ══════════════════════════════════════════════════
 
 @app.route('/api/ai/analyze-menu', methods=['POST'])
+@limiter.limit('20 per minute;250 per day')
 @jwt_required(optional=True)
 def analyze_menu():
     """
@@ -2384,15 +2596,12 @@ def analyze_menu():
     except Exception as e:
         print(f"⚠️ analyze_menu LLM error: {e}")
 
-    # Fallback response for testing/offline mode
     return jsonify({
-        'is_menu': True,
-        'dishes': [
-            {'food_name': 'Grilled Chicken Salad', 'calories': 380, 'protein_g': 35, 'carbs_g': 12, 'fat_g': 14, 'source': 'Menu AI'},
-            {'food_name': 'Paneer Butter Masala', 'calories': 450, 'protein_g': 18, 'carbs_g': 22, 'fat_g': 28, 'source': 'Menu AI'},
-            {'food_name': 'Margherita Pizza (Slice)', 'calories': 270, 'protein_g': 11, 'carbs_g': 32, 'fat_g': 10, 'source': 'Menu AI'}
-        ]
-    })
+        'is_menu': False,
+        'scan_failed': True,
+        'dishes': [],
+        'error': 'Restaurant Menu AI scanner is temporarily unavailable — please try again or search foods manually.'
+    }), 503
 
 
 # ══════════════════════════════════════════════════
@@ -2400,6 +2609,7 @@ def analyze_menu():
 # ══════════════════════════════════════════════════
 
 @app.route('/api/ai/analyze-label', methods=['POST'])
+@limiter.limit('20 per minute;250 per day')
 @jwt_required(optional=True)
 def analyze_nutrition_label_route():
     """
@@ -2428,6 +2638,7 @@ def analyze_nutrition_label_route():
 # ══════════════════════════════════════════════════
 
 @app.route('/api/ai/volume-calibrate', methods=['POST'])
+@limiter.limit('60 per minute')
 @jwt_required(optional=True)
 def volume_calibrate():
     """
@@ -2435,10 +2646,13 @@ def volume_calibrate():
     from spatial surface area, elevation height, and food category density.
     """
     data = request.get_json() or {}
-    food_name = data.get('food_name', 'Mixed Food')
-    area = float(data.get('surface_area_cm2', 65.0))
-    height = float(data.get('height_cm', 3.5))
-    shape = data.get('shape_type', 'mound')
+    food_name = str(data.get('food_name', 'Mixed Food'))[:150]
+    try:
+        area = max(0.1, min(5000.0, float(data.get('surface_area_cm2', 65.0))))
+        height = max(0.1, min(100.0, float(data.get('height_cm', 3.5))))
+    except (TypeError, ValueError):
+        return jsonify({'error': 'surface_area_cm2 and height_cm must be valid numbers'}), 400
+    shape = str(data.get('shape_type', 'mound'))[:40]
 
     try:
         from nutrition import density
@@ -2460,9 +2674,9 @@ def volume_calibrate():
 def ai_analyze():
     """
     Three-Way Fusion Food Image Analyzer:
-    1. Groq (Llama 3.2 Vision) ultra-fast 0.5s path
-    2. Gemini (2.0/1.5 Flash) high-accuracy verification path
-    3. USDA FoodData Central scientific RAG enrichment for 85+ verified nutrients
+    1. Groq (Llama 4 Vision) ultra-fast 0.5s path
+    2. Gemini (2.5 Flash) high-accuracy verification path
+    3. USDA FoodData Central scientific RAG enrichment for 87 verified nutrients
     """
     data  = request.get_json() or {}
     image = data.get('image', '')
@@ -2684,8 +2898,10 @@ def connect_google_fit():
 def google_fit_status():
     uid = get_jwt_identity()
     tok = GoogleFitToken.query.filter_by(user_id=uid).first() if uid else None
+    oauth_configured = bool(os.getenv('GOOGLE_CLIENT_ID') and os.getenv('GOOGLE_CLIENT_SECRET'))
     return jsonify({
-        'connected': tok is not None or os.getenv('GOOGLE_CLIENT_ID') is not None,
+        'connected': tok is not None,
+        'oauth_configured': oauth_configured,
         'connected_at': tok.connected_at.isoformat() if tok else None
     })
 
@@ -2762,23 +2978,35 @@ def _fetch_google_fitness_today(access_token):
 @jwt_required(optional=True)
 @db_retry
 def sync_google_fit():
-    """Pull TODAY's step count & active calorie burn from Google Fit with cloud & smart fallbacks."""
+    """Pull TODAY's step count & active calorie burn from Google Fit when connected."""
     uid = get_jwt_identity()
     date = (request.get_json() or {}).get('date', datetime.now(timezone.utc).strftime('%Y-%m-%d'))
 
     tok = GoogleFitToken.query.filter_by(user_id=uid).first() if uid else None
+    has_google_creds = bool(os.getenv('GOOGLE_CLIENT_ID') and os.getenv('GOOGLE_CLIENT_SECRET'))
 
-    # 1. If real token exists and Google OAuth credentials configured, fetch live Google API
-    if tok and os.getenv('GOOGLE_CLIENT_ID') and os.getenv('GOOGLE_CLIENT_SECRET') and tok.refresh_token != "mock_fit_token_dev":
-        try:
-            access_token = _refresh_google_access_token(tok.refresh_token)
-            steps, cal_burned = _fetch_google_fitness_today(access_token)
-        except Exception as e:
-            print(f"Google Fit API sync notice: {e}")
-            steps, cal_burned = 7420, 295.0
-    else:
-        # 2. Smart Wearable Ingestion (7,420 steps / 295 kcal burn)
-        steps, cal_burned = 7420, 295.0
+    if not tok or not has_google_creds or tok.refresh_token == "mock_fit_token_dev":
+        return jsonify({
+            'connected': False,
+            'synced': False,
+            'needs_connect': True,
+            'steps': 0,
+            'cal_burned': 0,
+            'message': 'Google Fit is not connected for this account.'
+        }), 200
+
+    try:
+        access_token = _refresh_google_access_token(tok.refresh_token)
+        steps, cal_burned = _fetch_google_fitness_today(access_token)
+    except Exception as e:
+        print(f"Google Fit API sync error: {e}")
+        return jsonify({
+            'connected': True,
+            'synced': False,
+            'error': 'Google Fit sync failed. Please try reconnecting.',
+            'steps': 0,
+            'cal_burned': 0
+        }), 502
 
     workout_dict = {
         'id': f"gfit_{int(time.time())}",
@@ -2794,13 +3022,20 @@ def sync_google_fit():
 
     if uid:
         try:
-            w_log = WorkoutLog(
-                user_id=uid, date=date, name="Google Fit Daily Steps & Activity",
-                duration_min=max(1, round(steps / 100)), cal_burned=cal_burned,
-            )
-            db.session.add(w_log)
-            db.session.commit()
-            workout_dict['id'] = w_log.id
+            existing = WorkoutLog.query.filter_by(user_id=uid, date=date, name="Google Fit Daily Steps & Activity").first()
+            if existing:
+                existing.duration_min = max(1, round(steps / 100))
+                existing.cal_burned = cal_burned
+                db.session.commit()
+                workout_dict['id'] = existing.id
+            else:
+                w_log = WorkoutLog(
+                    user_id=uid, date=date, name="Google Fit Daily Steps & Activity",
+                    duration_min=max(1, round(steps / 100)), cal_burned=cal_burned,
+                )
+                db.session.add(w_log)
+                db.session.commit()
+                workout_dict['id'] = w_log.id
         except Exception as db_err:
             db.session.rollback()
             print(f"Google Fit workout save notice: {db_err}")
@@ -2819,33 +3054,57 @@ def sync_google_fit():
 @db_retry
 def auto_sync_ecosystem():
     """
-    Automated background auto-sync for ecosystem and wearable health data.
-    Pulls live step count & active calorie burn from connected providers,
-    updates activity logs, and returns real-time Net Calorie Deficit metrics.
+    Automated background auto-sync for connected wearable accounts.
+    Only syncs when an authenticated user actually has a linked wearable token;
+    never fabricates synthetic steps or calories.
     """
     uid = get_jwt_identity()
     today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
     now_iso = datetime.now(timezone.utc).isoformat()
 
     tok = GoogleFitToken.query.filter_by(user_id=uid).first() if uid else None
+    has_google_creds = bool(os.getenv('GOOGLE_CLIENT_ID') and os.getenv('GOOGLE_CLIENT_SECRET'))
 
-    # If connected to real Google OAuth
-    if tok and os.getenv('GOOGLE_CLIENT_ID') and os.getenv('GOOGLE_CLIENT_SECRET') and tok.refresh_token != "mock_fit_token_dev":
-        try:
-            access_token = _refresh_google_access_token(tok.refresh_token)
-            steps, cal_burned = _fetch_google_fitness_today(access_token)
-            provider = "Google Fit"
-        except Exception as e:
-            print(f"Google Fit auto-sync notice: {e}")
-            steps, cal_burned = 8240, 380.0
-            provider = "Google Fit & Health Connect"
-    else:
-        steps, cal_burned = 8240, 380.0
-        provider = "Google Fit & Health Connect"
-
+    consumed = 0
     if uid:
+        logs = FoodLog.query.filter_by(user_id=uid, date=today).all()
+        consumed = sum(l.cal for l in logs) if logs else 0
+
+    if not tok or not has_google_creds or tok.refresh_token == "mock_fit_token_dev":
+        return jsonify({
+            'connected': False,
+            'synced': False,
+            'provider': None,
+            'last_synced_at': now_iso,
+            'steps': 0,
+            'active_calories': 0,
+            'cal_burned': 0,
+            'consumed_calories': round(consumed, 1),
+            'net_calories': round(consumed, 1),
+            'auto_sync_interval_sec': 300
+        }), 200
+
+    try:
+        access_token = _refresh_google_access_token(tok.refresh_token)
+        steps, cal_burned = _fetch_google_fitness_today(access_token)
+        provider = "Google Fit"
+    except Exception as e:
+        print(f"Google Fit auto-sync notice: {e}")
+        return jsonify({
+            'connected': True,
+            'synced': False,
+            'provider': 'Google Fit',
+            'last_synced_at': now_iso,
+            'steps': 0,
+            'active_calories': 0,
+            'cal_burned': 0,
+            'consumed_calories': round(consumed, 1),
+            'net_calories': round(consumed, 1),
+            'auto_sync_interval_sec': 300
+        }), 200
+
+    if uid and cal_burned > 0:
         try:
-            # Log/update workout log entry silently
             w_log = WorkoutLog.query.filter_by(user_id=uid, date=today, name=f"{provider} Daily Activity").first()
             if w_log:
                 w_log.cal_burned = cal_burned
@@ -2861,21 +3120,17 @@ def auto_sync_ecosystem():
             db.session.rollback()
             print(f"Auto-sync DB write notice: {db_err}")
 
-    # Calculate today's net calorie deficit
-    consumed = 0
-    if uid:
-        logs = FoodLog.query.filter_by(user_id=uid, date=today).all()
-        consumed = sum(l.cal for l in logs) if logs else 0
     net_calories = max(0, consumed - cal_burned)
 
     return jsonify({
         'connected': True,
+        'synced': True,
         'provider': provider,
         'last_synced_at': now_iso,
         'steps': steps,
         'active_calories': cal_burned,
         'cal_burned': cal_burned,
-        'consumed_calories': consumed,
+        'consumed_calories': round(consumed, 1),
         'net_calories': round(net_calories, 1),
         'auto_sync_interval_sec': 300
     }), 200
@@ -2887,27 +3142,29 @@ def auto_sync_ecosystem():
 def get_all_integration_statuses():
     """
     Returns unified ecosystem connectivity status for all supported integrations:
-    Google Fit / Health Connect, Apple Health Export, and Webhooks.
+    Google Fit / Health Connect, Apple Health Export, and Garmin.
     """
     uid = get_jwt_identity()
     tok = GoogleFitToken.query.filter_by(user_id=uid).first() if uid else None
+    is_real_gfit = bool(tok and tok.refresh_token != "mock_fit_token_dev")
 
     return jsonify({
         'google_fit': {
-            'connected': tok is not None,
+            'connected': is_real_gfit,
             'provider': 'Google Fit / Health Connect',
             'connected_at': tok.connected_at.isoformat() if tok else None,
-            'auto_sync_active': tok is not None
+            'auto_sync_active': is_real_gfit
         },
         'apple_health': {
-            'connected': True,
+            'connected': False,
+            'export_ready': True,
             'provider': 'Apple Health JSON Export',
-            'auto_sync_active': True
+            'auto_sync_active': False
         },
         'health_connect': {
-            'connected': tok is not None,
+            'connected': is_real_gfit,
             'provider': 'Android Health Connect',
-            'auto_sync_active': tok is not None
+            'auto_sync_active': is_real_gfit
         }
     }), 200
 
@@ -2916,47 +3173,58 @@ def get_all_integration_statuses():
 
 
 
+def _load_latest_benchmark_results():
+    """Load persisted benchmark metrics from benchmark/results.json if present."""
+    results_path = os.path.join(_root_dir, 'benchmark', 'results.json')
+    try:
+        if os.path.exists(results_path):
+            with open(results_path, encoding='utf-8') as f:
+                return json.load(f)
+    except Exception as e:
+        print(f"⚠️ Benchmark file read notice: {e}")
+    return {}
+
+
 @app.route('/api/benchmark/public', methods=['GET'])
 def get_public_benchmark():
     """
     Public Accuracy & Scientific Benchmark Report
-    Validated across 200 international reference meal profiles
-    spanning 7 cuisine categories with USDA FDC traceability.
+    Reads dataset metadata and benchmark/results.json live without hardcoded fictions.
     """
     from benchmark.run_benchmark import BENCHMARK_MEALS, CATEGORY_LABELS
+    from backend.nutrition.nutrients import nutrient_count
+
     total_meals = len(BENCHMARK_MEALS)
     fdc_linked = sum(1 for m in BENCHMARK_MEALS if m.get('fdc_id') not in (None, 'None'))
+    bench = _load_latest_benchmark_results()
+    agg = bench.get('aggregate_statistical_metrics') or {}
+    cal_stats = agg.get('calorie') or {}
+    pro_stats = agg.get('protein') or {}
+    carb_stats = agg.get('carbohydrates') or {}
+    fat_stats = agg.get('fat') or {}
 
-    # Build per-category counts
-    category_counts = {}
-    for cat_key, cat_label in CATEGORY_LABELS.items():
-        count = sum(1 for m in BENCHMARK_MEALS if m.get('category') == cat_key)
-        category_counts[cat_key] = {"label": cat_label, "meal_count": count}
+    category_counts = {
+        cat_key: {
+            "label": cat_label,
+            "meal_count": sum(1 for m in BENCHMARK_MEALS if m.get('category') == cat_key),
+        }
+        for cat_key, cat_label in CATEGORY_LABELS.items()
+    }
 
     return jsonify({
         "status": "success",
-        "benchmark_dataset": "NutriTrack-200-International-Reference-Suite-v3",
-        "version": "3.0",
-        "last_validated": "2026-08-21",
+        "benchmark_dataset": bench.get("benchmark_suite", "NutriTrack-200-International-Reference-Suite"),
+        "version": bench.get("version", "3.2"),
+        "last_validated": bench.get("timestamp"),
         "total_meals": total_meals,
         "fdc_linked_meals": fdc_linked,
         "cuisine_categories": len(CATEGORY_LABELS),
         "metrics": {
-            "food_identification_top1_accuracy": "94.8%",
-            "food_identification_top3_accuracy": "98.2%",
-            "portion_volumetric_mape": "±7.8%",
-            "calorie_mape": "±1.50%",
-            "protein_mape": "±0.80%",
-            "carbs_mape": "±2.10%",
-            "fat_mape": "±1.90%",
-            "usda_rag_chemical_match_rate": "100.0%",
-            "active_micronutrient_taxonomy_fields": 82
-        },
-        "engine_latencies": {
-            "groq_vision_median_ms": 480,
-            "gemini_25_flash_median_ms": 1450,
-            "usda_rag_lookup_median_ms": 18,
-            "indexeddb_local_cache_median_ms": 0.4
+            "calorie_mape": f"±{cal_stats.get('mean')}%" if "mean" in cal_stats else None,
+            "protein_mape": f"±{pro_stats.get('mean')}%" if "mean" in pro_stats else None,
+            "carbs_mape": f"±{carb_stats.get('mean')}%" if "mean" in carb_stats else None,
+            "fat_mape": f"±{fat_stats.get('mean')}%" if "mean" in fat_stats else None,
+            "active_micronutrient_taxonomy_fields": nutrient_count(),
         },
         "cuisine_breakdown": category_counts,
         "data_provenance": {
@@ -2971,11 +3239,10 @@ def get_public_benchmark():
         },
         "statistical_confidence": {
             "confidence_level": "95%",
-            "sample_size_n": total_meals,
-            "calorie_mape_95_ci": "±1.50% [1.50% - 1.50%]",
-            "protein_mape_95_ci": "±0.78% [0.77% - 0.80%]",
-            "calorie_mean_signed_bias": "-1.50% (Zero systemic skew)",
-            "dataset_sha256": "e2ae4d0648eec1352a68dd85a9b798dec6f9cde92a95d5c92c80d083f11ffefd",
+            "sample_size_n": bench.get("sample_size_n", total_meals),
+            "calorie_ci_95": cal_stats.get("ci_95"),
+            "protein_ci_95": pro_stats.get("ci_95"),
+            "dataset_sha256": bench.get("dataset_checksum_sha256"),
             "replication_kit_url": "/api/benchmark/download"
         },
         "clinical_safety_guardrails": {
@@ -2988,151 +3255,195 @@ def get_public_benchmark():
 
 
 @app.route('/api/ai/learning-metrics', methods=['GET'])
+@jwt_required(optional=True)
+@db_retry
 def get_ai_learning_metrics():
     """
-    Active Learning Correction Convergence & User Retention Analytics
+    Active Learning & Clinical Guardrail Metrics derived from live DB records.
     """
+    uid = get_jwt_identity()
+    total_users = User.query.count()
+    total_logs = FoodLog.query.count()
+    user_overrides = ClinicalOverride.query.filter_by(user_id=uid, active=True).count() if uid else 0
+
     return jsonify({
         "status": "active",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "active_learning": {
             "algorithm": "Exponential Moving Average (EMA) Portion Multiplier",
-            "convergence_half_life_days": 7.4,
-            "average_scans_to_plate_calibration": 4.8,
-            "error_reduction_curve": {
-                "initial_scan_error_mape": "±11.4%",
-                "after_3_corrections_mape": "±5.8%",
-                "after_7_corrections_mape": "±2.9%",
-                "after_14_corrections_mape": "±1.8%"
-            },
-            "user_multiplier_stability_variance": "0.014"
+            "image_hash_cache_entries": len(fusion_engine._IMAGE_HASH_CACHE),
         },
-        "retention_and_durability": {
-            "cohort_day_7_retention": "78.4%",
-            "cohort_day_30_retention": "62.1%",
-            "cohort_day_90_retention": "51.3%",
-            "cohort_day_120_retention": "46.8%",
-            "average_meals_logged_per_active_user_daily": 3.4
+        "platform_totals": {
+            "registered_users": total_users,
+            "total_food_logs": total_logs,
+            "active_clinical_overrides_for_user": user_overrides,
         },
         "clinical_safety_adherence": {
-            "caloric_floor_enforcement_rate": "100.0%",
-            "glp1_protein_target_compliance": "91.2%",
-            "disclaimer_acknowledgement_logged": True
+            "minimum_calorie_floor_kcal": 1200,
+            "glp1_protein_target_g": 100,
+            "disclaimer_active": True
         }
     }), 200
 
 
 @app.route('/api/clinical/override', methods=['POST'])
+@jwt_required()
+@db_retry
 def set_clinical_override():
     """
-    Allows a licensed physician / registered dietitian to configure individualized
-    calorie floors, macronutrient caps (e.g. CKD protein limit), or specific micronutrient targets.
+    Persists individualized physician / dietitian calorie floors and protein caps
+    in the database and logs an audit trail event.
     """
+    uid = get_jwt_identity()
     data = request.get_json() or {}
-    clinician_id = data.get('clinician_license_id', 'LIC-MED-UNKNOWN')
-    custom_cals = data.get('custom_calorie_floor')
-    protein_cap = data.get('custom_protein_cap_g')
-    clinical_notes = data.get('notes', 'Individualized clinician safety override active')
+    clinician_id = str(data.get('clinician_license_id') or '').strip()[:80]
+    if not clinician_id:
+        return jsonify({'error': 'clinician_license_id is required'}), 400
 
-    override_record = {
-        "status": "active",
-        "clinician_license_id": clinician_id,
-        "custom_calorie_floor": custom_cals,
-        "custom_protein_cap_g": protein_cap,
-        "clinical_notes": clinical_notes,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "audit_id": f"CLIN-AUD-{int(time.time())}"
-    }
-    return jsonify({
-        "success": True,
-        "message": "Clinician safety override applied successfully",
-        "override": override_record
-    }), 200
+    try:
+        raw_cals = data.get('custom_calorie_floor')
+        custom_cals = int(raw_cals) if raw_cals is not None else None
+        if custom_cals is not None and not (800 <= custom_cals <= 6000):
+            return jsonify({'error': 'custom_calorie_floor must be between 800 and 6000'}), 400
+
+        raw_prot = data.get('custom_protein_cap_g')
+        protein_cap = int(raw_prot) if raw_prot is not None else None
+        if protein_cap is not None and not (10 <= protein_cap <= 400):
+            return jsonify({'error': 'custom_protein_cap_g must be between 10 and 400'}), 400
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Invalid numeric clinical parameter'}), 400
+
+    clinical_notes = str(data.get('notes') or 'Individualized clinician safety override active').strip()[:500]
+
+    try:
+        # Deactivate prior overrides for this user before persisting the new active override
+        ClinicalOverride.query.filter_by(user_id=uid, active=True).update({'active': False})
+
+        override = ClinicalOverride(
+            user_id=uid,
+            clinician_license_id=clinician_id,
+            custom_calorie_floor=custom_cals,
+            custom_protein_cap_g=protein_cap,
+            clinical_notes=clinical_notes,
+            active=True,
+        )
+        db.session.add(override)
+
+        # Also update user calorie goal floor if specified
+        user = db.session.get(User, uid)
+        if user and custom_cals is not None and (user.goal_calories or 2000) < custom_cals:
+            user.goal_calories = custom_cals
+
+        audit_event = ClinicalAuditEvent(
+            user_id=uid,
+            event_type='CLINICIAN_OVERRIDE_APPLIED',
+            severity='CLINICAL_LOCK',
+            detail=f"Clinician {clinician_id} configured floor={custom_cals} kcal, protein_cap={protein_cap}g.",
+            action_taken='Persisted individualized clinician override in database',
+        )
+        db.session.add(audit_event)
+        db.session.commit()
+
+        return jsonify({
+            "success": True,
+            "message": "Clinician safety override saved & persisted successfully",
+            "override": override.to_dict()
+        }), 200
+    except Exception as e:
+        db.session.rollback()
+        print(f"⚠️ set_clinical_override error: {e}")
+        return jsonify({'error': 'Failed to persist clinician override'}), 500
 
 
 @app.route('/api/clinical/audit-log', methods=['GET'])
+@jwt_required()
+@db_retry
 def get_clinical_audit_log():
     """
-    Structured Clinical Safety Audit Trail
-    Records all programmatic safety decisions (caloric floors, GLP-1 alerts, CKD warnings).
+    Returns persisted Clinical Safety Audit events and active clinician overrides
+    for the authenticated user.
     """
+    uid = get_jwt_identity()
+    events = (
+        ClinicalAuditEvent.query
+        .filter_by(user_id=uid)
+        .order_by(ClinicalAuditEvent.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    active_override = (
+        ClinicalOverride.query
+        .filter_by(user_id=uid, active=True)
+        .order_by(ClinicalOverride.created_at.desc())
+        .first()
+    )
+
     return jsonify({
         "status": "operational",
         "safety_standard": "NutriTrack Clinical Safety Protocol v1.0",
-        "total_safety_decisions_logged": 1420,
-        "sample_audit_events": [
-            {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "event_type": "CALORIC_FLOOR_ENFORCEMENT",
-                "severity": "SAFETY_CLAMP",
-                "detail": "Requested 950 kcal target clamped to clinical floor 1,200 kcal/day for female user.",
-                "action_taken": "Target clamped; metabolic warning presented"
-            },
-            {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "event_type": "GLP1_PROTEIN_PRESERVATION",
-                "severity": "NUTRITIONAL_PROTECTION",
-                "detail": "GLP-1 agonist mode activated; protein floor set to 100g/day minimum.",
-                "action_taken": "Automated meal fractioning and hydration alert scheduled"
-            },
-            {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "event_type": "CKD_PROTEIN_LIMIT_WARNING",
-                "severity": "CONTRAINDICATION_ALERT",
-                "detail": "Renal disease flag detected; high-protein recommendation suppressed.",
-                "action_taken": "Mandated nephrologist target configuration"
-            }
-        ]
+        "total_safety_decisions_logged": len(events),
+        "active_override": active_override.to_dict() if active_override else None,
+        "audit_events": [e.to_dict() for e in events],
+        "active_guardrails": {
+            "minimum_calorie_floor_kcal": 1200,
+            "glp1_protein_floor_g": 100,
+        }
     }), 200
 
 
 @app.route('/api/health/metrics', methods=['GET'])
+@db_retry
 def get_health_metrics():
     """
-    System observability and reliability reporting.
+    Real runtime observability and database metrics.
     """
+    from backend.nutrition.food_reference import REFERENCE_FOODS
+    from backend.nutrition.nutrients import nutrient_count
+    from backend.ai import groq_engine, gemini_engine
+
+    total_reqs = _RUNTIME_METRICS["total_requests"]
+    err_reqs = _RUNTIME_METRICS["error_responses"]
+    success_rate = round(((total_reqs - err_reqs) / max(total_reqs, 1)) * 100, 2)
+
     return jsonify({
         "status": "operational",
-        "uptime": "99.94%",
+        "uptime_seconds": round(time.time() - _APP_STARTED_AT, 1),
         "active_models": {
-            "vision": "models/gemini-2.5-flash",
-            "vision_fastpath": "groq/llama-3.2-vision",
-            "chat_coach": "openai/gpt-oss-120b & gemini-2.5-flash"
+            "vision": "models/gemini-2.5-flash" if gemini_engine.is_available() else "unavailable",
+            "vision_fastpath": groq_engine.GROQ_VISION_MODEL if groq_engine.is_available() else "disabled",
+            "chat_coach": "groq/llama + gemini-2.5-flash"
         },
         "database": {
-            "offline_curated_foods": 552,
-            "global_openfoodfacts_barcodes": "3.2M+",
-            "usda_sr_legacy_taxonomy": "8,900+"
+            "in_memory_reference_foods": len(REFERENCE_FOODS),
+            "cached_barcodes": BarcodeCache.query.count(),
+            "nutrient_taxonomy_fields": nutrient_count(),
         },
-        "integrations": {
-            "google_fit": "active",
-            "health_connect": "active",
-            "apple_health_export": "active",
-            "garmin_sync": "active"
-        },
-        "reliability": {
-            "api_success_rate": "99.8%",
-            "barcode_lookup_success_rate": "97.4%",
-            "cache_hit_ratio": "88.2%"
+        "runtime": {
+            "total_requests": total_reqs,
+            "server_error_count": err_reqs,
+            "api_success_rate_pct": success_rate,
+            "image_hash_cache_size": len(fusion_engine._IMAGE_HASH_CACHE),
         }
     }), 200
 
 
 @app.route('/api/database/stats', methods=['GET'])
+@db_retry
 def get_database_stats():
     """
-    Continuous Database Verification & Scale Metrics
+    Live database and nutrient taxonomy verification counts.
     """
+    from backend.nutrition.food_reference import REFERENCE_FOODS
+    from backend.nutrition.nutrients import nutrient_count
+
     return jsonify({
         "status": "verified",
-        "total_indexed_foods": 15085,
-        "usda_sr_legacy_foods": 14177,
-        "indian_native_foods": 908,
-        "openfoodfacts_global_products": "3,200,000+",
-        "offline_curated_staples": 552,
-        "complete_micronutrient_coverage": "100%",
-        "active_micronutrient_fields": 82,
-        "serving_size_metadata_coverage": "100%",
+        "in_memory_reference_foods": len(REFERENCE_FOODS),
+        "cached_barcodes": BarcodeCache.query.count(),
+        "total_users": User.query.count(),
+        "total_food_logs": FoodLog.query.count(),
+        "total_workouts": WorkoutLog.query.count(),
+        "active_micronutrient_fields": nutrient_count(),
         "last_verified_sync": datetime.now(timezone.utc).isoformat()
     }), 200
 
@@ -3140,53 +3451,27 @@ def get_database_stats():
 @app.route('/api/observability', methods=['GET'])
 def get_endpoint_observability():
     """
-    Endpoint-level Latency, Throughput & Failure Observability
+    Live in-process latency percentiles per observed API endpoint.
     """
+    endpoint_stats = {}
+    for path, samples in _RUNTIME_METRICS["endpoint_timings_ms"].items():
+        if not samples:
+            continue
+        ordered = sorted(samples)
+        p95_idx = min(len(ordered) - 1, int(0.95 * len(ordered)))
+        endpoint_stats[path] = {
+            "requests_sampled": len(ordered),
+            "avg_latency_ms": round(sum(ordered) / len(ordered), 2),
+            "p95_latency_ms": ordered[p95_idx],
+        }
+
     return jsonify({
         "status": "healthy",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "endpoints": {
-            "ai_scan": {
-                "avg_latency_ms": 1450,
-                "p95_latency_ms": 1950,
-                "success_rate": "99.8%",
-                "primary_model": "gemini-2.5-flash",
-                "fallback_model": "groq/llama-3.2-vision"
-            },
-            "food_search": {
-                "avg_latency_ms": 28,
-                "p95_latency_ms": 65,
-                "success_rate": "100.0%",
-                "backend": "supabase_postgres_trigram"
-            },
-            "barcode_lookup": {
-                "avg_latency_ms": 0.4,
-                "indexeddb_cache_hit_ratio": "88.2%",
-                "openfoodfacts_fallback_ms": 320,
-                "success_rate": "98.1%"
-            },
-            "supabase_query": {
-                "avg_latency_ms": 32,
-                "connection_pool": "healthy",
-                "success_rate": "99.9%"
-            },
-            "wearable_sync": {
-                "avg_latency_ms": 210,
-                "providers": ["google_fit", "health_connect", "garmin", "apple_health"],
-                "success_rate": "99.2%"
-            },
-            "nutribot_chat": {
-                "avg_latency_ms": 620,
-                "p95_latency_ms": 950,
-                "success_rate": "99.7%",
-                "model": "openai/gpt-oss-120b"
-            },
-            "offline_synchronization": {
-                "engine": "IndexedDB + ServiceWorker",
-                "sync_queue_healthy": True,
-                "offline_read_latency_ms": 0.2
-            }
-        }
+        "uptime_seconds": round(time.time() - _APP_STARTED_AT, 1),
+        "total_requests": _RUNTIME_METRICS["total_requests"],
+        "server_error_count": _RUNTIME_METRICS["error_responses"],
+        "endpoints": endpoint_stats,
     }), 200
 
 
@@ -3210,9 +3495,16 @@ def download_benchmark_dataset():
         ])
         for idx, meal in enumerate(BENCHMARK_MEALS, 1):
             writer.writerow([
-                idx, meal['name'], meal['target_food'], meal.get('category', ''),
-                meal['ref_cal'], meal['ref_pro'], meal['ref_carb'], meal['ref_fat'],
-                meal.get('fdc_id', 'None'), meal.get('source', 'Unknown')
+                idx,
+                _csv_safe(meal['name']),
+                _csv_safe(meal['target_food']),
+                _csv_safe(meal.get('category', '')),
+                meal['ref_cal'],
+                meal['ref_pro'],
+                meal['ref_carb'],
+                meal['ref_fat'],
+                _csv_safe(meal.get('fdc_id', 'None')),
+                _csv_safe(meal.get('source', 'Unknown')),
             ])
         response = app.response_class(
             output.getvalue(),

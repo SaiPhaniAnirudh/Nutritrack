@@ -1,53 +1,29 @@
-Nutrient Count Discrepancy — "82+" vs actual 67
-=================================================
+Nutrient Count Discrepancy — Unified on 87 Tracked Nutrients
+===========================================================
 
-Status: RESOLVED (2026-08-30)
+Status: RESOLVED (2026-12-04)
 
 What happened
 -------------
-Several UI strings (README.md, frontend/App.js, frontend/index.html) claimed
-NutriTrack tracks "82+ nutrients." The actual NUTRIENT_META dict in
-backend/nutrition/nutrients.py defines 67 nutrients:
-
-    9  macronutrients (energy, protein, fat, carbs, fiber, sugars ×2, sodium, cholesterol)
-    4  fat sub-fractions (saturated, mono, poly, trans)
-    3  omega fatty acids (ALA, EPA, DHA)
-   13  vitamins (A, D, E, K, C, B1–B6, B9, B12, choline)
-    9  minerals (Ca, Fe, Mg, P, K, Zn, Cu, Mn, Se)
-   19  amino acids
-    6  carotenoids / phytochemicals (beta-carotene, alpha-carotene, retinol,
-       beta-cryptoxanthin, lycopene, lutein+zeaxanthin)
-    4  other (water, caffeine, alcohol, betaine)
-   --
-   67  total
-
-Origin of "82+"
-----------------
-The "82+" figure likely included planned-but-not-yet-mapped nutrients
-(iodine, fluoride, chromium, molybdenum, biotin, phytosterols, etc.)
-that never made it into NUTRIENT_META. The number was carried forward
-in marketing copy without being re-audited.
+Historically, NUTRIENT_META defined 67 nutrients while newer UI surfaces and docs
+variously referenced 67+, 73, 82, and 85+. NUTRIENT_META in
+backend/nutrition/nutrients.py was later expanded to 87 verified USDA fields
+(with backend/tests/test_nutrients.py::test_nutrient_count_regression_guard
+enforcing nutrient_count() >= 87), leaving stale "67+", "82", and "85+" copy
+across several frontend, backend, and documentation files.
 
 Fix applied
 -----------
-All user-visible strings updated from "82+" → "67+":
+Standardized all user-visible labels, exports, and API docs on 87 verified
+USDA nutrients (73 expanded micronutrients/sub-fractions across the 5 UI tabs +
+14 core macros/other bioactives = 87 fields in NUTRIENT_META):
 
-  - README.md line 3/21 — already said "67+" in the rewrite
-  - frontend/App.js   line 1916 — "67+ nutrient RAG"
-  - frontend/App.js   line 1925 — "Finalizing 67+ nutrient breakdown…"
-  - frontend/index.html line 749  — "67+ Clinical Nutrient & Micronutrient Adequacy"
-  - frontend/index.html line 1376 — "67+ micronutrients in Apple HealthKit format"
-
-All code comments, internal scripts, and backend docstrings also updated:
-  - backend/App.py, backend/nutrition/nutrients.py, backend/ai/fusion_engine.py
-  - backend/ai/chatbot_engine.py, backend/integrations/apple_health.py
-  - scripts/import_extended_usda.py, scripts/enrich_foods_js.py
-  - frontend/App.js, frontend/Foods.js, frontend/index.html
-  - tests/test_fusion_and_nutrients.py, tests/test_all_three_features.py
+  - README.md, walkthrough.md, CASE_STUDY.md
+  - frontend/index.html, frontend/App.js
+  - backend/App.py, backend/nutrition/nutrients.py
+  - backend/ai/fusion_engine.py, backend/ai/chatbot_engine.py
 
 Regression guard
 ----------------
 backend/tests/test_nutrients.py::test_nutrient_count_regression_guard
-asserts nutrient_count() >= 67, so any future removal will fail CI.
-If new nutrients are added and the count exceeds 67, update the
-user-facing "67+" strings and this file together.
+asserts nutrient_count() >= 87, so any future removal will fail CI.

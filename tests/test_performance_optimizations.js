@@ -52,7 +52,7 @@ assert(
 );
 
 assert(
-  html.includes('rel="stylesheet" href="/Theme.css?v=9" media="print" onload="this.media=\'all\'"'),
+  /rel="stylesheet"\s+href="\/Theme\.css\?v=\d+"\s+media="print"\s+onload="this\.media='all'"/.test(html),
   'Theme.css loaded asynchronously via media=print onload'
 );
 
@@ -85,9 +85,9 @@ assert(
 );
 
 assert(
-  swJs.includes("const CACHE_NAME = 'nutritrack-v53';") &&
-  swJs.includes("'/sample_meals.js',"),
-  'Service worker cache bumped to v53 with sample_meals.js in APP_SHELL'
+  swJs.includes("const CACHE_NAME = 'nutritrack-v54';") &&
+  swJs.includes("'/sample_meals.js"),
+  'Service worker cache bumped to v54 with sample_meals.js in APP_SHELL'
 );
 
 if (failed) {

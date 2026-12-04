@@ -66,7 +66,7 @@ TEST_QUERIES = [
 ]
 
 
-def test_search_api(base_url: str = None):
+def run_search_api(base_url: str = None) -> bool:
     print("=" * 70)
     print("  NutriTrack Integration Test: Food Search & Alias Table")
     if base_url:
@@ -141,11 +141,15 @@ def test_search_api(base_url: str = None):
     return failed == 0
 
 
+def test_search_api():
+    assert run_search_api(None), "One or more food search alias queries failed"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default=None, help="Base URL of Flask API (optional)")
     args = parser.parse_args()
 
-    success = test_search_api(args.base_url)
+    success = run_search_api(args.base_url)
     sys.exit(0 if success else 1)
 

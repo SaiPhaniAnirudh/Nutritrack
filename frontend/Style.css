@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════
    NutriTrack — style.css  v3.0
    New UI: Fresh · Vibrant · Fruit-forward · Modern
-   Fonts: Plus Jakarta Sans + Fraunces
+   Fonts: Plus Jakarta Sans (modern geometric tabular precision)
    Palette: White/cream base, vivid fruit accents
 ═══════════════════════════════════════════════════ */
 :root {
@@ -100,7 +100,7 @@ body {
 }
 
 .loader-brand {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 2rem;
   font-weight: 900;
   color: var(--ink);
@@ -218,7 +218,7 @@ body {
 }
 
 .modal-title {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.6rem;
   color: var(--ink);
   font-weight: 700;
@@ -420,7 +420,7 @@ body {
 }
 
 .auth-logo h1 {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 2.2rem;
   font-weight: 900;
   color: var(--ink);
@@ -642,7 +642,7 @@ body {
 }
 
 .agp-val {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.4rem;
   color: var(--kiwi-deep);
   font-weight: 700;
@@ -735,7 +735,7 @@ body {
 }
 
 .sidebar-title {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.22rem;
   font-weight: 800;
   color: #fff;
@@ -1043,6 +1043,7 @@ body {
   font-style: normal;
   background: linear-gradient(135deg, #3ECF8E 0%, #2ECC71 100%);
   -webkit-background-clip: text;
+  background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
@@ -1194,7 +1195,7 @@ body {
 }
 
 .card-title {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.2rem;
   color: var(--ink);
   font-weight: 700;
@@ -1268,7 +1269,7 @@ body {
 }
 
 .log-item-cal {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.1rem;
   color: var(--citrus-deep);
   font-weight: 700;
@@ -1695,7 +1696,7 @@ body {
 }
 
 .scan-food-name {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.2rem;
   color: var(--ink);
   font-weight: 700;
@@ -1716,7 +1717,7 @@ body {
 }
 
 .scan-cal-big {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 2.2rem;
   color: var(--citrus-deep);
   line-height: 1;
@@ -2018,7 +2019,7 @@ body {
 }
 
 .food-result-card .cals {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.1rem;
   color: var(--citrus-deep);
   font-weight: 700;
@@ -2133,7 +2134,7 @@ body {
 }
 
 .profile-name {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.8rem;
   color: var(--ink);
   font-weight: 900;
@@ -2180,7 +2181,7 @@ body {
 }
 
 .profile-stat .n {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.8rem;
   color: var(--kiwi);
   font-weight: 900;
@@ -2592,7 +2593,7 @@ body {
 }
 
 .dp-title {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.4rem;
   color: var(--ink);
   font-weight: 900;
@@ -2680,7 +2681,7 @@ body {
 }
 
 .dp-stat-val {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.4rem;
   color: var(--ink);
   font-weight: 900;
@@ -2810,7 +2811,7 @@ body {
 }
 
 .dp-bmi-val {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.3rem;
   color: var(--ink);
   font-weight: 900;
@@ -2890,7 +2891,7 @@ body {
 }
 
 .dp-mring-val {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.1rem;
   color: var(--ink);
   font-weight: 900;
@@ -2937,7 +2938,7 @@ body {
 }
 
 .dp-split-val {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.05rem;
   font-weight: 900;
 }
@@ -3725,7 +3726,7 @@ body {
   }
 
   .mdb-content h3 {
-    font-family: 'Fraunces', serif;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     font-size: 1.1rem;
     font-weight: 800;
     color: var(--ink);
@@ -4678,7 +4679,7 @@ body {
 }
 
 .showcase-title {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-weight: 700;
   font-size: 1.3rem;
   color: var(--ink);
@@ -4915,7 +4916,7 @@ body {
 }
 
 .auth-headline {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-weight: 700;
   font-size: 2.15rem;
   line-height: 1.14;
@@ -5123,7 +5124,7 @@ body {
 }
 
 .showcase-title {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-weight: 700;
   font-size: 1.3rem;
   color: var(--ink);
@@ -5478,7 +5479,8 @@ body {
   }
 
   .field-group input {
-    font-size: 16px !important; /* Prevents iOS auto-zoom */
+    font-size: 16px !important;
+    /* Prevents iOS auto-zoom */
     padding: 12px 14px 12px 38px;
     height: 48px;
   }
@@ -5717,7 +5719,7 @@ body {
 }
 
 .hub-cals {
-  font-family: 'Fraunces', serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 1.25rem;
   font-weight: 900;
   color: #fff;
@@ -5787,6 +5789,7 @@ body {
     border-color: rgba(160, 120, 200, 0.3);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), inset 0 0 12px rgba(160, 120, 200, 0.08);
   }
+
   100% {
     border-color: rgba(160, 120, 200, 0.6);
     box-shadow: 0 8px 30px rgba(160, 120, 200, 0.2), inset 0 0 20px rgba(160, 120, 200, 0.18);
@@ -5823,8 +5826,16 @@ body {
 }
 
 @keyframes pulseDot {
-  0% { transform: scale(0.8); opacity: 0.6; }
-  100% { transform: scale(1.3); opacity: 1; box-shadow: 0 0 8px #f4613a; }
+  0% {
+    transform: scale(0.8);
+    opacity: 0.6;
+  }
+
+  100% {
+    transform: scale(1.3);
+    opacity: 1;
+    box-shadow: 0 0 8px #f4613a;
+  }
 }
 
 .voice-status-text {
@@ -5870,28 +5881,94 @@ body {
   animation: voiceBarDance 1.2s infinite ease-in-out;
 }
 
-.voice-bar:nth-child(1)  { animation-delay: 0.05s; height: 10px; }
-.voice-bar:nth-child(2)  { animation-delay: 0.15s; height: 16px; }
-.voice-bar:nth-child(3)  { animation-delay: 0.25s; height: 24px; }
-.voice-bar:nth-child(4)  { animation-delay: 0.35s; height: 32px; }
-.voice-bar:nth-child(5)  { animation-delay: 0.45s; height: 28px; }
-.voice-bar:nth-child(6)  { animation-delay: 0.10s; height: 18px; }
-.voice-bar:nth-child(7)  { animation-delay: 0.30s; height: 34px; }
-.voice-bar:nth-child(8)  { animation-delay: 0.50s; height: 26px; }
-.voice-bar:nth-child(9)  { animation-delay: 0.20s; height: 36px; }
-.voice-bar:nth-child(10) { animation-delay: 0.40s; height: 22px; }
-.voice-bar:nth-child(11) { animation-delay: 0.15s; height: 30px; }
-.voice-bar:nth-child(12) { animation-delay: 0.35s; height: 18px; }
-.voice-bar:nth-child(13) { animation-delay: 0.05s; height: 26px; }
-.voice-bar:nth-child(14) { animation-delay: 0.25s; height: 20px; }
-.voice-bar:nth-child(15) { animation-delay: 0.45s; height: 14px; }
-.voice-bar:nth-child(16) { animation-delay: 0.10s; height: 8px; }
+.voice-bar:nth-child(1) {
+  animation-delay: 0.05s;
+  height: 10px;
+}
+
+.voice-bar:nth-child(2) {
+  animation-delay: 0.15s;
+  height: 16px;
+}
+
+.voice-bar:nth-child(3) {
+  animation-delay: 0.25s;
+  height: 24px;
+}
+
+.voice-bar:nth-child(4) {
+  animation-delay: 0.35s;
+  height: 32px;
+}
+
+.voice-bar:nth-child(5) {
+  animation-delay: 0.45s;
+  height: 28px;
+}
+
+.voice-bar:nth-child(6) {
+  animation-delay: 0.10s;
+  height: 18px;
+}
+
+.voice-bar:nth-child(7) {
+  animation-delay: 0.30s;
+  height: 34px;
+}
+
+.voice-bar:nth-child(8) {
+  animation-delay: 0.50s;
+  height: 26px;
+}
+
+.voice-bar:nth-child(9) {
+  animation-delay: 0.20s;
+  height: 36px;
+}
+
+.voice-bar:nth-child(10) {
+  animation-delay: 0.40s;
+  height: 22px;
+}
+
+.voice-bar:nth-child(11) {
+  animation-delay: 0.15s;
+  height: 30px;
+}
+
+.voice-bar:nth-child(12) {
+  animation-delay: 0.35s;
+  height: 18px;
+}
+
+.voice-bar:nth-child(13) {
+  animation-delay: 0.05s;
+  height: 26px;
+}
+
+.voice-bar:nth-child(14) {
+  animation-delay: 0.25s;
+  height: 20px;
+}
+
+.voice-bar:nth-child(15) {
+  animation-delay: 0.45s;
+  height: 14px;
+}
+
+.voice-bar:nth-child(16) {
+  animation-delay: 0.10s;
+  height: 8px;
+}
 
 @keyframes voiceBarDance {
-  0%, 100% {
+
+  0%,
+  100% {
     transform: scaleY(0.4);
     opacity: 0.4;
   }
+
   50% {
     transform: scaleY(1.3);
     opacity: 1;
@@ -5906,7 +5983,8 @@ body {
 
 /* ── Mobile Quick Actions Bar ── */
 .mobile-quick-actions {
-  display: none; /* hidden on desktop */
+  display: none;
+  /* hidden on desktop */
 }
 
 @media (max-width: 900px) {
@@ -6135,9 +6213,9 @@ body {
     transform: translateY(100%);
     opacity: 0.5;
   }
+
   to {
     transform: translateY(0);
     opacity: 1;
   }
 }
-

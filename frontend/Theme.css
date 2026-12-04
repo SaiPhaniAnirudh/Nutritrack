@@ -872,3 +872,275 @@ html.theme-light .workout-input {
   border: 1px solid rgba(15, 23, 42, 0.14) !important;
   color: #0F172A !important;
 }
+
+/* ══════════════════════════════════════════════════════════
+   15. LIGHT MODE MODALS, SMART SWAP, DOSSIER, PREP, WIZARD, OCR & GAP AUDITOR
+   ══════════════════════════════════════════════════════════ */
+[data-theme="light"] .modal-box,
+[data-theme="light"] .smart-swap-modal-box,
+[data-theme="light"] .clinical-report-modal-box,
+[data-theme="light"] .tdee-wizard-modal-box,
+[data-theme="light"] .label-ocr-modal-box,
+[data-theme="light"] .micro-deficit-modal-box,
+html.theme-light .modal-box,
+html.theme-light .smart-swap-modal-box,
+html.theme-light .clinical-report-modal-box,
+html.theme-light .tdee-wizard-modal-box,
+html.theme-light .label-ocr-modal-box,
+html.theme-light .micro-deficit-modal-box {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18) !important;
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .modal-box h3,
+[data-theme="light"] .smart-swap-modal-box h3,
+[data-theme="light"] .clinical-report-modal-box h3,
+[data-theme="light"] .tdee-wizard-modal-box h3,
+[data-theme="light"] .label-ocr-modal-box h3,
+[data-theme="light"] .micro-deficit-modal-box h3,
+html.theme-light .modal-box h3,
+html.theme-light .smart-swap-modal-box h3,
+html.theme-light .clinical-report-modal-box h3,
+html.theme-light .tdee-wizard-modal-box h3,
+html.theme-light .label-ocr-modal-box h3,
+html.theme-light .micro-deficit-modal-box h3 {
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .modal-header-custom,
+[data-theme="light"] .smart-swap-header,
+[data-theme="light"] .clinical-report-toolbar,
+[data-theme="light"] .swap-modal-footer,
+[data-theme="light"] .wizard-modal-footer,
+html.theme-light .modal-header-custom,
+html.theme-light .smart-swap-header,
+html.theme-light .clinical-report-toolbar,
+html.theme-light .swap-modal-footer,
+html.theme-light .wizard-modal-footer {
+  border-color: rgba(15, 23, 42, 0.09) !important;
+}
+
+/* Smart Swap */
+[data-theme="light"] .swap-food-card,
+[data-theme="light"] .swap-deltas-container,
+html.theme-light .swap-food-card,
+html.theme-light .swap-deltas-container {
+  background: #F8FAFC !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+[data-theme="light"] .swap-food-card.card-upgrade,
+html.theme-light .swap-food-card.card-upgrade {
+  background: linear-gradient(135deg, rgba(45, 158, 107, 0.08), rgba(248, 250, 252, 0.96)) !important;
+  border-color: rgba(45, 158, 107, 0.4) !important;
+}
+
+[data-theme="light"] .swap-food-title,
+[data-theme="light"] .smp-val,
+[data-theme="light"] .delta-val,
+html.theme-light .swap-food-title,
+html.theme-light .smp-val,
+html.theme-light .delta-val {
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .swap-food-portion,
+[data-theme="light"] .smp-lbl,
+[data-theme="light"] .delta-lbl,
+[data-theme="light"] .swap-clinical-note,
+html.theme-light .swap-food-portion,
+html.theme-light .smp-lbl,
+html.theme-light .delta-lbl,
+html.theme-light .swap-clinical-note {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .swap-macro-pill,
+html.theme-light .swap-macro-pill {
+  background: #FFFFFF !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Clinical Dossier */
+[data-theme="light"] .clinical-report-doc,
+html.theme-light .clinical-report-doc {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .c-patient-meta-grid,
+[data-theme="light"] .c-metric-tile,
+html.theme-light .c-patient-meta-grid,
+html.theme-light .c-metric-tile {
+  background: #F8FAFC !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="light"] .c-doc-title,
+[data-theme="light"] .c-meta-val,
+[data-theme="light"] .c-tile-val,
+[data-theme="light"] .c-compliance-table td,
+html.theme-light .c-doc-title,
+html.theme-light .c-meta-val,
+html.theme-light .c-tile-val,
+html.theme-light .c-compliance-table td {
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .c-meta-lbl,
+[data-theme="light"] .c-tile-label,
+[data-theme="light"] .c-tile-note,
+[data-theme="light"] .c-adherence-pct,
+[data-theme="light"] .c-compliance-table th,
+[data-theme="light"] .c-signoff-line,
+html.theme-light .c-meta-lbl,
+html.theme-light .c-tile-label,
+html.theme-light .c-tile-note,
+html.theme-light .c-adherence-pct,
+html.theme-light .c-compliance-table th,
+html.theme-light .c-signoff-line {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .c-compliance-table td,
+[data-theme="light"] .c-compliance-table th,
+html.theme-light .c-compliance-table td,
+html.theme-light .c-compliance-table th {
+  border-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+[data-theme="light"] .c-signoff-box,
+html.theme-light .c-signoff-box {
+  border-top-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+[data-theme="light"] .c-signoff-line,
+html.theme-light .c-signoff-line {
+  border-top-color: #94A3B8 !important;
+}
+
+/* Batch Meal Prep Studio */
+[data-theme="light"] .prep-header-banner,
+[data-theme="light"] .prep-station-card,
+[data-theme="light"] .portion-calc-card,
+[data-theme="light"] .container-card,
+html.theme-light .prep-header-banner,
+html.theme-light .prep-station-card,
+html.theme-light .portion-calc-card,
+html.theme-light .container-card {
+  background: #F8FAFC !important;
+  border-color: rgba(15, 23, 42, 0.09) !important;
+}
+
+[data-theme="light"] .prep-station-card.running,
+html.theme-light .prep-station-card.running {
+  background: rgba(45, 158, 107, 0.08) !important;
+  border-color: #2D9E6B !important;
+}
+
+[data-theme="light"] .station-title,
+[data-theme="light"] .station-timer-display,
+[data-theme="light"] .container-title,
+html.theme-light .station-title,
+html.theme-light .station-timer-display,
+html.theme-light .container-title {
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .station-desc,
+[data-theme="light"] .container-specs,
+html.theme-light .station-desc,
+html.theme-light .container-specs {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .timer-btn:not(.btn-start),
+[data-theme="light"] .portion-choice-btn:not(.active),
+html.theme-light .timer-btn:not(.btn-start),
+html.theme-light .portion-choice-btn:not(.active) {
+  background: #FFFFFF !important;
+  color: #0F172A !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+/* BMR/TDEE Wizard, Label OCR, Deficit Auditor & Auto-Log Scanner */
+[data-theme="light"] .wizard-input,
+[data-theme="light"] .wizard-select,
+[data-theme="light"] .ocr-input-tile,
+[data-theme="light"] .w-macro-col,
+[data-theme="light"] .pal-card,
+[data-theme="light"] .wizard-radio-chip,
+[data-theme="light"] .deficit-card,
+[data-theme="light"] .def-rec-item,
+[data-theme="light"] .scan-preset-tray,
+[data-theme="light"] .preset-chip,
+[data-theme="light"] .auto-log-item-pill,
+html.theme-light .wizard-input,
+html.theme-light .wizard-select,
+html.theme-light .ocr-input-tile,
+html.theme-light .w-macro-col,
+html.theme-light .pal-card,
+html.theme-light .wizard-radio-chip,
+html.theme-light .deficit-card,
+html.theme-light .def-rec-item,
+html.theme-light .scan-preset-tray,
+html.theme-light .preset-chip,
+html.theme-light .auto-log-item-pill {
+  background: #F8FAFC !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .wizard-results-card,
+[data-theme="light"] .auto-log-card,
+html.theme-light .wizard-results-card,
+html.theme-light .auto-log-card {
+  background: #F0FDF4 !important;
+  border-color: rgba(45, 158, 107, 0.4) !important;
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .pal-name,
+[data-theme="light"] .w-res-target,
+[data-theme="light"] .ocr-tile-input,
+[data-theme="light"] .def-name,
+[data-theme="light"] .def-numbers strong,
+[data-theme="light"] .def-rec-title,
+[data-theme="light"] .auto-log-label,
+html.theme-light .pal-name,
+html.theme-light .w-res-target,
+html.theme-light .ocr-tile-input,
+html.theme-light .def-name,
+html.theme-light .def-numbers strong,
+html.theme-light .def-rec-title,
+html.theme-light .auto-log-label {
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .pal-desc,
+[data-theme="light"] .def-numbers,
+[data-theme="light"] .ocr-input-tile span,
+[data-theme="light"] .w-res-sub,
+html.theme-light .pal-desc,
+html.theme-light .def-numbers,
+html.theme-light .ocr-input-tile span,
+html.theme-light .w-res-sub {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .auto-log-switch,
+[data-theme="light"] .dash-theme-btn,
+html.theme-light .auto-log-switch,
+html.theme-light .dash-theme-btn {
+  background: #FFFFFF !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  color: #0F172A !important;
+}
+
+[data-theme="light"] .ocr-viewfinder-frame,
+html.theme-light .ocr-viewfinder-frame {
+  background: #0F172A !important;
+}
